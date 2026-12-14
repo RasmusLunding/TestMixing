@@ -1,0 +1,468 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TestMixing</title>
+<style>
+  :root { color-scheme: dark; font: 16px system-ui, sans-serif; background: #420a36; color: #fff3fa; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100svh; display: grid; place-items: center; padding: 1.5rem; }
+  main { width: min(100%, 66rem); display: grid; grid-template-columns: minmax(0, 1fr) 15rem; align-items: center; gap: 1.4rem; }
+  button, select { font: inherit; color: inherit; background: #591745; border: 1px solid #d59abd; border-radius: .4rem; padding: .5rem .7rem; min-height: 2.75rem; cursor: pointer; }
+  button:hover:not(:disabled), select:hover { background: #74235b; }
+  button:disabled { opacity: .48; cursor: default; }
+  button[aria-pressed="true"] { background: #d7f9ab; border-color: #d7f9ab; color: #27192a; }
+  :focus-visible { outline: 2px solid #d7f9ab; outline-offset: 4px; }
+  .mix-actions, .player-actions { display: flex; flex-wrap: wrap; gap: .45rem; }
+  .mix-actions { justify-content: center; }
+  .stage { position: relative; }
+  .mix-pad { display: block; width: 100%; touch-action: none; cursor: crosshair; }
+  .plane { fill: #521143; stroke: #f0c4df; stroke-width: 2.5; }
+  .guide { fill: none; stroke: #965481; stroke-width: 1.5; }
+  #automata-trace { fill: none; stroke: #efa7d6; stroke-width: 2.5; }
+  .mix-dot { fill: #d7f9ab; stroke: #27192a; stroke-width: 3; }
+  .players { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .7rem 1rem; text-align: center; }
+  .player:first-child { grid-column: 1 / -1; }
+  .player { display: grid; justify-items: center; gap: .35rem; min-width: 0; }
+  .player-actions { justify-content: center; }
+  .player-name { font-weight: 650; }
+  .player .play { padding: .35rem .65rem; }
+  .play svg { display: block; width: 1.35rem; height: 1.35rem; fill: currentColor; }
+  .loop { display: inline-flex; align-items: center; gap: .35rem; min-height: 2.75rem; }
+  input { accent-color: #d7f9ab; }
+  .file-name { font-size: .8rem; max-width: 12rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .file-name:empty, .error:empty, #fullscreen[hidden] { display: none; }
+  .error { margin: 0; color: #ffd1d1; font-size: .875rem; }
+  .path-controls { display: grid; gap: .8rem; }
+  .trace, .speed { display: grid; gap: .3rem; }
+  fieldset { margin: 0; border: 1px solid #d59abd; border-radius: .4rem; display: grid; gap: .35rem; padding: .55rem .65rem .65rem; }
+  fieldset label { display: flex; align-items: center; gap: .45rem; }
+  .speed-label { display: flex; justify-content: space-between; gap: .5rem; }
+  .speed input { width: 100%; }
+  @media (max-width: 650px) {
+    body { padding: 1rem; }
+    main { grid-template-columns: minmax(0, 1fr); align-items: start; gap: 1.5rem; }
+    .path-controls { width: min(100%, 24rem); justify-self: center; }
+    .player-actions { gap: .3rem; }
+    .file-name { max-width: 8rem; }
+  }
+</style>
+</head>
+<body>
+<main aria-label="TestMixing">
+  <section aria-label="Sound mixer">
+    <div class="mix-actions">
+      <button id="start-mix" type="button" disabled>Start mix</button>
+      <button id="centre-mix" type="button">Centre mix</button>
+      <button id="fullscreen" type="button" hidden>Full screen</button>
+    </div>
+    <div class="stage">
+      <svg class="mix-pad" id="mix-pad" viewBox="90 88 620 510" tabindex="0" role="group" aria-label="Triangle mixer. Use the arrow keys to move the mix point or Home to centre it.">
+        <polygon class="plane" points="400,110 130,578 670,578"/>
+        <path class="guide" d="M400 110L400 578 M130 578L535 344 M670 578L265 344"/>
+        <path id="automata-trace" aria-hidden="true"/>
+        <circle class="mix-dot" id="mix-dot" cx="400" cy="422" r="13"/>
+      </svg>
+    </div>
+    <div id="players" class="players"></div>
+  </section>
+  <section class="path-controls" aria-label="Automata path controls">
+    <button id="path-toggle" type="button" aria-pressed="false">Start path</button>
+    <label class="trace">Trace
+      <select id="path-select">
+        <option value="trace1">3Petal</option>
+        <option value="spiral1">1Spiral</option>
+        <option value="spiral3">3Spiral</option>
+        <option value="triangle">Triangle</option>
+      </select>
+    </label>
+    <fieldset>
+      <legend>Direction</legend>
+      <label><input type="radio" name="path-direction" value="forward" checked> Forward</label>
+      <label><input type="radio" name="path-direction" value="backward"> Backward</label>
+      <label><input type="radio" name="path-direction" value="palindrome"> Palindrome</label>
+    </fieldset>
+    <label class="speed">
+      <span class="speed-label"><span>Seconds per trace</span><output id="path-duration" for="path-speed">30 s</output></span>
+      <input id="path-speed" type="range" min="1" max="120" value="30">
+    </label>
+    <p id="mixer-error" class="error" role="status"></p>
+  </section>
+</main>
+<template id="player-template">
+  <section class="player">
+    <span class="player-name"></span>
+    <div class="player-actions">
+      <button type="button" class="play" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3l15 9-15 9z"/></svg>
+      </button>
+      <button type="button" class="load">Load</button>
+      <input type="file" accept="audio/*,.wav,.aif,.aiff,.flac,.ogg,.opus,.m4a,.mp3" hidden>
+      <label class="loop"><input type="checkbox"> Loop</label>
+    </div>
+    <output class="file-name"></output>
+    <p class="error" role="status"></p>
+  </section>
+</template>
+<script>
+// Trace 1: a smooth three-petal curve, interpreted from the supplied drawing.
+// Coordinates use the mixer's SVG space; paper grid and pen jitter are omitted.
+(function(root){
+ const centre={x:400,y:422}, samples=2400;
+ function weights(p){const a=(578-p.y)/468,c=(p.x-130-270*a)/540;return[a,1-a-c,c];}
+ const unit=Array.from({length:samples+1},(_,i)=>{
+  const t=-Math.PI/6+Math.PI*i/samples,r=Math.cos(3*t);
+  return{x:r*Math.sin(t),y:-r*Math.cos(t)};
+ });
+ let radius=Infinity;
+ for(const p of unit){
+  const w=weights({x:centre.x+p.x,y:centre.y+p.y});
+  for(const v of w)if(v<1/3)radius=Math.min(radius,(1/3)/(1/3-v));
+ }
+ const points=unit.map(p=>({x:centre.x+radius*p.x,y:centre.y+radius*p.y}));
+ points[0]={...centre};points[samples]={...centre};
+ function makePath(name,points,closed=true){
+  const distances=[0];
+  for(let i=1;i<points.length;i++)distances[i]=distances[i-1]+Math.hypot(points[i].x-points[i-1].x,points[i].y-points[i-1].y);
+  const length=distances[distances.length-1];
+  function pointAt(fraction){
+   const target=Math.max(0,Math.min(1,fraction))*length;
+   let lo=0,hi=points.length-1;
+   while(lo+1<hi){const mid=(lo+hi)>>1;if(distances[mid]<target)lo=mid;else hi=mid;}
+   const span=distances[hi]-distances[lo],t=span?(target-distances[lo])/span:0;
+   return{x:points[lo].x+(points[hi].x-points[lo].x)*t,y:points[lo].y+(points[hi].y-points[lo].y)*t};
+  }
+  return{name,centre,points,length,pointAt,weights,closed};
+ }
+ const path=makePath('3Petal',points);
+ // Seven evenly spaced outward turns, centred in the triangle's incircle.
+ const singleSpiral=Array.from({length:4201},(_,i)=>{
+  const f=i/4200,angle=Math.PI/2+14*Math.PI*f,r=156*f;
+  return{x:centre.x+r*Math.cos(angle),y:centre.y+r*Math.sin(angle)};
+ });
+ singleSpiral[0]={...centre};
+ // The supplied 3Spiral motif is a continuous line winding into and out of
+ // three spiral centres. Smooth connectors pass through the mixer centre.
+ const triple=[];
+ const spiralCentre={x:400,y:308},R=97.5,entryAngle=2*Math.PI/3;
+ const coil=Array.from({length:2401},(_,i)=>{
+  const t=i/2400,r=R*(1-2*t);
+  const angle=t<=.5?entryAngle+10*Math.PI*t:
+   entryAngle+5*Math.PI+(2*Math.PI/3-5*Math.PI)*(2*t-1);
+  return{x:spiralCentre.x+r*Math.cos(angle),y:spiralCentre.y+r*Math.sin(angle)};
+ });
+ const norm=(a,b)=>{const d=Math.hypot(b.x-a.x,b.y-a.y);return{x:(b.x-a.x)/d,y:(b.y-a.y)/d};};
+ const first=coil[0],last=coil[coil.length-1],incoming=norm(coil[0],coil[1]),outgoing=norm(coil[coil.length-2],last);
+ function bezier(a,b,c,d){return Array.from({length:81},(_,i)=>{
+  const t=i/80,v=1-t;return{x:v*v*v*a.x+3*v*v*t*b.x+3*v*t*t*c.x+t*t*t*d.x,y:v*v*v*a.y+3*v*v*t*b.y+3*v*t*t*c.y+t*t*t*d.y};
+ });}
+ const into=bezier(centre,{x:390,y:422-10*Math.sqrt(3)},{x:first.x-incoming.x*12,y:first.y-incoming.y*12},first);
+ const out=bezier(last,{x:last.x+outgoing.x*12,y:last.y+outgoing.y*12},{x:410,y:422-10*Math.sqrt(3)},centre);
+ const lobe=[...into,...coil.slice(1),...out.slice(1)];
+ for(let k=0;k<3;k++){
+  const angle=-k*2*Math.PI/3,c=Math.cos(angle),s=Math.sin(angle);
+  for(const p of (k?lobe.slice(1):lobe)){const x=p.x-centre.x,y=p.y-centre.y;triple.push({x:centre.x+c*x-s*y,y:centre.y+s*x+c*y});}
+ }
+ triple[0]={...centre};triple[triple.length-1]={...centre};
+ const triangle=makePath('Triangle',[{x:400,y:578},{x:670,y:578},{x:400,y:110},{x:130,y:578},{x:400,y:578}]);
+ triangle.start=triangle.points[0];
+ const paths={trace1:path,spiral1:makePath('1Spiral',singleSpiral,false),spiral3:makePath('3Spiral',triple),triangle};
+ path.paths=paths;
+ if(typeof module==='object'&&module.exports)module.exports=path;else {root.automataPath=path;root.automataPaths=paths;}
+})(typeof window==='object'?window:this);
+(() => {
+  const centre = { x: 400, y: 422 };
+  const vertices = [{ x: 400, y: 110 }, { x: 130, y: 578 }, { x: 670, y: 578 }];
+  const pad = document.getElementById('mix-pad');
+  const dot = document.getElementById('mix-dot');
+  const mixButton = document.getElementById('start-mix');
+  const mixerError = document.getElementById('mixer-error');
+  const players = [1, 2, 3].map(createPlayer);
+  let context;
+  let mixPoint = centre;
+  let gains = [1 / 3, 1 / 3, 1 / 3];
+
+  function createPlayer(number) {
+    const name = 'Sound ' + number;
+    const template = document.getElementById('player-template');
+    const card = template.content.firstElementChild.cloneNode(true);
+    const audio = new Audio();
+    audio.preload = 'metadata';
+    const player = {
+      name, audio, ready: false, pending: false, request: 0,
+      play: card.querySelector('.play'),
+      file: card.querySelector('input[type="file"]'),
+      filename: card.querySelector('.file-name'),
+      error: card.querySelector('.error')
+    };
+    card.setAttribute('aria-label', name);
+    card.querySelector('.player-name').textContent = name;
+    player.play.setAttribute('aria-label', 'Play ' + name);
+    player.file.setAttribute('aria-label', 'Choose audio for ' + name);
+    const load = card.querySelector('.load');
+    load.setAttribute('aria-label', 'Load ' + name);
+    load.addEventListener('click', () => player.file.click());
+    const loop = card.querySelector('.loop input');
+    loop.setAttribute('aria-label', 'Loop ' + name);
+    loop.addEventListener('change', () => { audio.loop = loop.checked; });
+    player.file.addEventListener('change', () => {
+      const file = player.file.files[0];
+      if (!file) return;
+      stop(player);
+      player.ready = false;
+      player.error.textContent = '';
+      player.filename.textContent = file.name;
+      player.filename.title = file.name;
+      const previous = player.url;
+      player.url = URL.createObjectURL(file);
+      audio.src = player.url;
+      if (previous) URL.revokeObjectURL(previous);
+      player.file.value = '';
+      renderPlayback();
+    });
+    audio.addEventListener('loadedmetadata', () => {
+      player.ready = true;
+      renderPlayback();
+    });
+    audio.addEventListener('error', () => {
+      if (!player.url) return;
+      player.ready = false;
+      player.error.textContent = 'Could not play this file.';
+      renderPlayback();
+    });
+    for (const event of ['play', 'pause', 'ended']) audio.addEventListener(event, renderPlayback);
+    player.play.addEventListener('click', () => {
+      if (isActive(player)) stop(player);
+      else start([player]);
+    });
+    document.getElementById('players').append(card);
+    return player;
+  }
+
+  function isActive(player) {
+    return player.pending || (!player.audio.paused && !player.audio.ended);
+  }
+
+  function renderPlayback() {
+    const active = players.some(isActive);
+    mixButton.disabled = !players.some(player => player.ready) && !active;
+    mixButton.textContent = active ? 'Stop mix' : 'Start mix';
+    for (const player of players) {
+      const playing = isActive(player);
+      player.play.disabled = !player.ready;
+      player.play.setAttribute('aria-pressed', String(playing));
+      player.play.setAttribute('aria-label', (playing ? 'Stop ' : 'Play ') + player.name);
+      player.play.querySelector('path').setAttribute('d', playing ? 'M5 5h14v14H5z' : 'M6 3l15 9-15 9z');
+    }
+  }
+
+  function audioGraph() {
+    if (context) return context;
+    const AudioContext = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContext) throw new Error('Web Audio is unavailable.');
+    context = new AudioContext();
+    players.forEach((player, index) => {
+      const source = context.createMediaElementSource(player.audio);
+      player.gain = context.createGain();
+      player.gain.gain.value = gains[index];
+      source.connect(player.gain).connect(context.destination);
+    });
+    return context;
+  }
+
+  function start(selected) {
+    mixerError.textContent = '';
+    try {
+      const output = audioGraph();
+      output.resume().catch(() => { mixerError.textContent = 'Could not start audio.'; });
+    } catch (error) {
+      mixerError.textContent = error.message || 'Could not start audio.';
+      return;
+    }
+    for (const player of selected) {
+      if (!player.ready || isActive(player)) continue;
+      const request = ++player.request;
+      player.pending = true;
+      player.error.textContent = '';
+      player.audio.play().catch(() => {
+        if (request === player.request) player.error.textContent = 'Could not play this file.';
+      }).finally(() => {
+        if (request !== player.request) return;
+        player.pending = false;
+        renderPlayback();
+      });
+    }
+    renderPlayback();
+  }
+
+  function stop(player) {
+    ++player.request;
+    player.pending = false;
+    player.audio.pause();
+    if (player.ready) player.audio.currentTime = 0;
+    renderPlayback();
+  }
+
+  mixButton.addEventListener('click', () => {
+    if (players.some(isActive)) players.forEach(stop);
+    else start(players);
+  });
+
+  function constrain(point) {
+    if (window.automataPath.weights(point).every(weight => weight >= 0)) return point;
+    let closest = centre;
+    let minDistance = Infinity;
+    vertices.forEach((a, index) => {
+      const b = vertices[(index + 1) % vertices.length];
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const projection = ((point.x - a.x) * dx + (point.y - a.y) * dy) / (dx * dx + dy * dy);
+      const t = Math.max(0, Math.min(1, projection));
+      const candidate = { x: a.x + t * dx, y: a.y + t * dy };
+      const distance = Math.hypot(candidate.x - point.x, candidate.y - point.y);
+      if (distance < minDistance) {
+        closest = candidate;
+        minDistance = distance;
+      }
+    });
+    return closest;
+  }
+
+  function setMix(point) {
+    mixPoint = constrain(point);
+    dot.setAttribute('cx', mixPoint.x);
+    dot.setAttribute('cy', mixPoint.y);
+    gains = window.automataPath.weights(mixPoint).map(value => Math.max(0, Math.min(value, 1)));
+    if (context) players.forEach((player, index) => {
+      player.gain.gain.setTargetAtTime(gains[index], context.currentTime, 0.015);
+    });
+  }
+
+  let dragPointer = null;
+  function moveFromPointer(event) {
+    const matrix = pad.getScreenCTM();
+    if (matrix) setMix(new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse()));
+  }
+  pad.addEventListener('pointerdown', event => {
+    if (dragPointer !== null || event.button !== 0) return;
+    stopPath();
+    dragPointer = event.pointerId;
+    pad.setPointerCapture(dragPointer);
+    pad.focus({ preventScroll: true });
+    moveFromPointer(event);
+  });
+  pad.addEventListener('pointermove', event => {
+    if (event.pointerId === dragPointer) moveFromPointer(event);
+  });
+  for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    pad.addEventListener(event, pointer => {
+      if (pointer.pointerId === dragPointer) dragPointer = null;
+    });
+  }
+  pad.addEventListener('keydown', event => {
+    const step = event.shiftKey ? 20 : 5;
+    const offset = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[event.key];
+    if (!offset && event.key !== 'Home') return;
+    event.preventDefault();
+    stopPath();
+    setMix(offset ? { x: mixPoint.x + offset[0], y: mixPoint.y + offset[1] } : centre);
+  });
+  document.getElementById('centre-mix').addEventListener('click', () => {
+    stopPath();
+    setMix(centre);
+  });
+
+  const paths = window.automataPaths;
+  const selector = document.getElementById('path-select');
+  const trace = document.getElementById('automata-trace');
+  const pathButton = document.getElementById('path-toggle');
+  const speed = document.getElementById('path-speed');
+  const duration = document.getElementById('path-duration');
+  let path = paths.trace1;
+  let direction = 'forward';
+  let phase = 0;
+  let lastTime = null;
+  let frame = null;
+
+  function fraction() {
+    const cycle = phase % 2;
+    if (direction === 'palindrome') return cycle <= 1 ? cycle : 2 - cycle;
+    return direction === 'backward' ? 1 - phase % 1 : phase % 1;
+  }
+
+  function stopPath() {
+    if (frame !== null) cancelAnimationFrame(frame);
+    frame = null;
+    lastTime = null;
+    pathButton.textContent = 'Start path';
+    pathButton.setAttribute('aria-pressed', 'false');
+  }
+
+  function tick(now) {
+    if (lastTime !== null) phase += (now - lastTime) / (Number(speed.value) * 1000);
+    lastTime = now;
+    setMix(path.pointAt(fraction()));
+    frame = requestAnimationFrame(tick);
+  }
+
+  pathButton.addEventListener('click', () => {
+    if (frame !== null) {
+      stopPath();
+      return;
+    }
+    phase = 0;
+    lastTime = null;
+    setMix(path.pointAt(fraction()));
+    pathButton.textContent = 'Stop path';
+    pathButton.setAttribute('aria-pressed', 'true');
+    frame = requestAnimationFrame(tick);
+  });
+
+  function drawPath() {
+    const points = path.points.map((point, index) =>
+      (index ? 'L' : 'M') + point.x.toFixed(2) + ' ' + point.y.toFixed(2)
+    );
+    trace.setAttribute('d', points.join(' ') + (path.closed ? 'Z' : ''));
+  }
+
+  selector.addEventListener('change', () => {
+    path = paths[selector.value];
+    phase = 0;
+    lastTime = null;
+    drawPath();
+    setMix(path.pointAt(fraction()));
+  });
+  for (const option of document.querySelectorAll('input[name="path-direction"]')) {
+    option.addEventListener('change', () => {
+      if (!option.checked) return;
+      const current = fraction();
+      const movingBackward = direction === 'backward' || (direction === 'palindrome' && phase % 2 >= 1);
+      direction = option.value;
+      phase = direction === 'backward' ? 1 - current
+        : direction === 'palindrome' && movingBackward ? 2 - current : current;
+      lastTime = null;
+    });
+  }
+  speed.addEventListener('input', () => { duration.value = speed.value + ' s'; });
+  document.addEventListener('visibilitychange', () => { lastTime = null; });
+  drawPath();
+  renderPlayback();
+
+  const fullscreen = document.getElementById('fullscreen');
+  fullscreen.hidden = !document.fullscreenEnabled;
+  fullscreen.addEventListener('click', async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
+    } catch {
+      mixerError.textContent = 'Full screen is unavailable.';
+    }
+  });
+  document.addEventListener('fullscreenchange', () => {
+    fullscreen.textContent = document.fullscreenElement ? 'Exit full screen' : 'Full screen';
+  });
+})();
+</script>
+</body>
+</html>

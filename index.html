@@ -7,8 +7,19 @@
 <style>
   :root { color-scheme: dark; font: 16px system-ui, sans-serif; background: #420a36; color: #fff3fa; }
   * { box-sizing: border-box; }
-  body { margin: 0; min-height: 100svh; display: grid; place-items: center; padding: 1.5rem; }
-  main { width: min(100%, 66rem); display: grid; grid-template-columns: minmax(0, 1fr) 15rem; align-items: center; gap: 1.4rem; }
+  body { margin: 0; padding: clamp(.65rem, 2vw, 1.5rem); }
+  main { display: grid; grid-template-columns: minmax(11rem, 14rem) minmax(0, 1fr); align-items: start; gap: clamp(.85rem, 2vw, 2.5rem); }
+  .mixer { min-width: 0; display: grid; gap: .45rem; justify-items: center; }
+  .mix-board {
+    /* At 57.4% width, the SVG's lower vertices align with the centres of the two player columns. */
+    width: min(100%, 56rem, max(25rem, calc((100svh - 19rem) * 2.118)));
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas: "sound1 sound1" "triangle triangle" "sound2 sound3";
+    justify-items: center;
+    align-items: start;
+    row-gap: .2rem;
+  }
   button, select { font: inherit; color: inherit; background: #591745; border: 1px solid #d59abd; border-radius: .4rem; padding: .5rem .7rem; min-height: 2.75rem; cursor: pointer; }
   button:hover:not(:disabled), select:hover { background: #74235b; }
   button:disabled { opacity: .48; cursor: default; }
@@ -16,62 +27,59 @@
   :focus-visible { outline: 2px solid #d7f9ab; outline-offset: 4px; }
   .mix-actions, .player-actions { display: flex; flex-wrap: wrap; gap: .45rem; }
   .mix-actions { justify-content: center; }
-  .stage { position: relative; }
+  .stage { grid-area: triangle; width: 57.4%; }
   .mix-pad { display: block; width: 100%; touch-action: none; cursor: crosshair; }
   .plane { fill: #521143; stroke: #f0c4df; stroke-width: 2.5; }
   .guide { fill: none; stroke: #965481; stroke-width: 1.5; }
   #automata-trace { fill: none; stroke: #efa7d6; stroke-width: 2.5; }
   .mix-dot { fill: #d7f9ab; stroke: #27192a; stroke-width: 3; }
-  .players { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .7rem 1rem; text-align: center; }
-  .player:first-child { grid-column: 1 / -1; }
-  .player { display: grid; justify-items: center; gap: .35rem; min-width: 0; }
+  .player { display: grid; justify-items: center; gap: .2rem; min-width: 0; width: min(100%, 15rem); padding-inline: .2rem; text-align: center; }
+  .player[data-sound="1"] { grid-area: sound1; }
+  .player[data-sound="2"] { grid-area: sound2; }
+  .player[data-sound="3"] { grid-area: sound3; }
+  .player-meta { display: flex; justify-content: center; align-items: baseline; gap: .35rem; width: 100%; }
+  .player-meta .player-name { flex: none; }
   .player-actions { justify-content: center; }
   .player-name { font-weight: 650; }
-  .player .play { padding: .35rem .65rem; }
+  .player button { min-height: 2.25rem; padding: .3rem .6rem; }
   .play svg { display: block; width: 1.35rem; height: 1.35rem; fill: currentColor; }
-  .loop { display: inline-flex; align-items: center; gap: .35rem; min-height: 2.75rem; }
+  .loop { display: inline-flex; align-items: center; gap: .3rem; min-height: 1.5rem; }
   input { accent-color: #d7f9ab; }
   .rate-control { display: grid; width: min(100%, 14rem); gap: .25rem; }
   .rate-control input { width: 100%; margin: 0; }
   .rate-control output { font-variant-numeric: tabular-nums; }
   .pitch { font-size: .9rem; }
-  .file-name { font-size: .8rem; max-width: 12rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .file-name { font-size: .8rem; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .file-name:empty, .error:empty, #fullscreen[hidden] { display: none; }
   .error { margin: 0; color: #ffd1d1; font-size: .875rem; }
-  .path-controls { display: grid; gap: .8rem; }
+  .path-controls { display: grid; min-width: 0; gap: .65rem; }
+  .path-controls h1 { font-size: 1.125rem; line-height: 1.2; margin: 0 0 .1rem; }
   .trace, .speed { display: grid; gap: .3rem; }
   fieldset { margin: 0; border: 1px solid #d59abd; border-radius: .4rem; display: grid; gap: .35rem; padding: .55rem .65rem .65rem; }
   fieldset label { display: flex; align-items: center; gap: .45rem; }
   .speed-label { display: flex; justify-content: space-between; gap: .5rem; }
-  .speed input { width: 100%; }
+  .speed input { width: 100%; margin-inline: 0; }
   @media (max-width: 650px) {
-    body { padding: 1rem; }
-    main { grid-template-columns: minmax(0, 1fr); align-items: start; gap: 1.5rem; }
-    .path-controls { width: min(100%, 24rem); justify-self: center; }
-    .player-actions { gap: .3rem; }
-    .file-name { max-width: 8rem; }
+    main { grid-template-columns: minmax(0, 1fr); gap: 1.15rem; }
+    .path-controls { width: min(100%, 26rem); grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+    .path-controls h1, .path-controls fieldset, .path-controls .speed, #mixer-error { grid-column: 1 / -1; }
+    .path-controls fieldset { display: flex; flex-wrap: wrap; column-gap: .8rem; }
+    #path-toggle { align-self: end; }
+    .mix-board { width: min(100%, 38rem); }
+    .stage { width: 68%; }
+  }
+  @media (max-width: 390px) {
+    .player-actions, .mix-actions { gap: .25rem; }
+    .player-actions { font-size: .875rem; }
+    .player button { padding-inline: .4rem; }
+    .mix-actions button { padding-inline: .5rem; font-size: .875rem; min-height: 2.4rem; }
   }
 </style>
 </head>
 <body>
 <main aria-label="TestMixing">
-  <section aria-label="Sound mixer">
-    <div class="mix-actions">
-      <button id="start-mix" type="button" disabled>Start mix</button>
-      <button id="centre-mix" type="button">Centre mix</button>
-      <button id="fullscreen" type="button" hidden>Full screen</button>
-    </div>
-    <div class="stage">
-      <svg class="mix-pad" id="mix-pad" viewBox="90 88 620 510" tabindex="0" role="group" aria-label="Triangle mixer. Use the arrow keys to move the mix point or Home to centre it.">
-        <polygon class="plane" points="400,110 130,578 670,578"/>
-        <path class="guide" d="M400 110L400 578 M130 578L535 344 M670 578L265 344"/>
-        <path id="automata-trace" aria-hidden="true"/>
-        <circle class="mix-dot" id="mix-dot" cx="400" cy="422" r="13"/>
-      </svg>
-    </div>
-    <div id="players" class="players"></div>
-  </section>
-  <section class="path-controls" aria-label="Automata path controls">
+  <section class="path-controls" aria-labelledby="automata-heading">
+    <h1 id="automata-heading">Automata gain mixing</h1>
     <button id="path-toggle" type="button" aria-pressed="false">Start path</button>
     <label class="trace">Trace
       <select id="path-select">
@@ -93,10 +101,30 @@
     </label>
     <p id="mixer-error" class="error" role="status"></p>
   </section>
+  <section class="mixer" aria-label="Sound mixer">
+    <div class="mix-actions">
+      <button id="start-mix" type="button" disabled>Start mix</button>
+      <button id="centre-mix" type="button">Centre mix</button>
+      <button id="fullscreen" type="button" hidden>Full screen</button>
+    </div>
+    <div id="mix-board" class="mix-board">
+      <div class="stage">
+        <svg class="mix-pad" id="mix-pad" viewBox="90 88 620 510" tabindex="0" role="group" aria-label="Triangle mixer. Use the arrow keys to move the mix point or Home to centre it.">
+          <polygon class="plane" points="400,110 130,578 670,578"/>
+          <path class="guide" d="M400 110L400 578 M130 578L535 344 M670 578L265 344"/>
+          <path id="automata-trace" aria-hidden="true"/>
+          <circle class="mix-dot" id="mix-dot" cx="400" cy="422" r="13"/>
+        </svg>
+      </div>
+    </div>
+  </section>
 </main>
 <template id="player-template">
   <section class="player">
-    <span class="player-name"></span>
+    <div class="player-meta">
+      <span class="player-name"></span>
+      <output class="file-name"></output>
+    </div>
     <div class="player-actions">
       <button type="button" class="play" disabled>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3l15 9-15 9z"/></svg>
@@ -110,7 +138,6 @@
       <input class="rate" type="range" min="-101" max="101" step="1" value="51">
     </label>
     <label class="loop pitch"><input type="checkbox" class="preserve-pitch" checked> Preserve pitch</label>
-    <output class="file-name"></output>
     <p class="error" role="status"></p>
   </section>
 </template>
@@ -386,6 +413,7 @@ function registerTestMixingPlayer() {
       pitch: card.querySelector('.preserve-pitch')
     };
     card.setAttribute('aria-label', name);
+    card.dataset.sound = number;
     card.querySelector('.player-name').textContent = name;
     player.play.setAttribute('aria-label', 'Play ' + name);
     player.file.setAttribute('aria-label', 'Choose audio for ' + name);
@@ -467,7 +495,9 @@ function registerTestMixingPlayer() {
       if (isActive(player)) stop(player);
       else start([player]);
     });
-    document.getElementById('players').append(card);
+    const board = document.getElementById('mix-board');
+    if (number === 1) board.prepend(card);
+    else board.append(card);
     return player;
   }
 

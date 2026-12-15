@@ -31,6 +31,10 @@
   .play svg { display: block; width: 1.35rem; height: 1.35rem; fill: currentColor; }
   .loop { display: inline-flex; align-items: center; gap: .35rem; min-height: 2.75rem; }
   input { accent-color: #d7f9ab; }
+  .rate-control { display: grid; width: min(100%, 14rem); gap: .25rem; }
+  .rate-control input { width: 100%; margin: 0; }
+  .rate-control output { font-variant-numeric: tabular-nums; }
+  .pitch { font-size: .9rem; }
   .file-name { font-size: .8rem; max-width: 12rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .file-name:empty, .error:empty, #fullscreen[hidden] { display: none; }
   .error { margin: 0; color: #ffd1d1; font-size: .875rem; }
@@ -101,6 +105,11 @@
       <input type="file" accept="audio/*,.wav,.aif,.aiff,.flac,.ogg,.opus,.m4a,.mp3" hidden>
       <label class="loop"><input type="checkbox"> Loop</label>
     </div>
+    <label class="rate-control">
+      <span class="speed-label"><span>Speed</span><output class="rate-value">1.0×</output></span>
+      <input class="rate" type="range" min="-10" max="10" step="0.1" value="1">
+    </label>
+    <label class="loop pitch"><input type="checkbox" class="preserve-pitch" checked> Preserve pitch</label>
     <output class="file-name"></output>
     <p class="error" role="status"></p>
   </section>
@@ -171,6 +180,178 @@
  path.paths=paths;
  if(typeof module==='object'&&module.exports)module.exports=path;else {root.automataPath=path;root.automataPaths=paths;}
 })(typeof window==='object'?window:this);
+function registerTestMixingPlayer() {
+  class FilePlayer extends AudioWorkletProcessor {
+    constructor() {
+      super();
+      this.rate = 1;
+      this.preserve = true;
+      this.loop = false;
+      this.playing = false;
+      this.position = 0;
+      this.envelope = 0;
+      this.hop = Math.round(sampleRate * 0.02);
+      this.searchRadius = Math.round(sampleRate * 0.008);
+      this.blend = Float32Array.from({ length: this.hop }, (_, index) =>
+        (1 - Math.cos(Math.PI * index / this.hop)) / 2);
+      this.port.onmessage = ({ data }) => this.command(data);
+    }
+
+    command(data) {
+      switch (data.type) {
+        case 'buffer':
+          this.channels = data.channels;
+          this.length = this.channels[0].length;
+          break;
+        case 'settings':
+          if (Math.sign(data.rate) !== Math.sign(this.rate) || data.preserve !== this.preserve) {
+            this.grainIndex = undefined;
+          }
+          this.rate = data.rate;
+          this.preserve = data.preserve;
+          this.loop = data.loop;
+          break;
+        case 'start':
+          this.run = data.run;
+          this.position = this.rate < 0 ? this.length - 1 : 0;
+          this.waitingForDirection = this.rate === 0;
+          this.playing = true;
+          this.envelope = 0;
+          this.grainIndex = undefined;
+          break;
+        case 'stop':
+          this.playing = false;
+          this.envelope = 0;
+          break;
+      }
+    }
+
+    wrap(index) {
+      return ((index % this.length) + this.length) % this.length;
+    }
+
+    sample(channel, position) {
+      const first = Math.floor(position);
+      const fraction = position - first;
+      const data = this.channels[channel];
+      const a = this.loop ? data[this.wrap(first)] : (data[first] ?? 0);
+      const b = this.loop ? data[this.wrap(first + 1)] : (data[first + 1] ?? 0);
+      return a + (b - a) * fraction;
+    }
+
+    varispeed(channel, rate) {
+      const width = Math.abs(rate);
+      if (width <= 1) return this.sample(channel, this.position);
+      // Average across the skipped source samples to soften aliasing at high rates.
+      const taps = Math.ceil(width);
+      let value = 0;
+      for (let tap = 0; tap < taps; tap++) {
+        value += this.sample(channel, this.position + width * ((tap + 0.5) / taps - 0.5));
+      }
+      return value / taps;
+    }
+
+    matchingGrain(target, direction) {
+      // Align neighbouring grains before crossfading so a periodic sound
+      // does not cancel itself in the overlap.
+      const overlap = this.grain + this.hop * direction;
+      let best = target;
+      let bestScore = -Infinity;
+      const searchStep = Math.max(1, Math.round(sampleRate / 8000));
+      const probeStep = Math.max(1, Math.floor(this.hop / 32));
+      for (let shift = -this.searchRadius; shift <= this.searchRadius; shift += searchStep) {
+        const candidate = target + shift;
+        if (!this.loop && (candidate < 0 || candidate >= this.length)) continue;
+        let dot = 0;
+        let energyA = 0;
+        let energyB = 0;
+        for (let probe = 0; probe < this.hop; probe += probeStep) {
+          const offset = probe * direction;
+          // Use stereo information when locating the overlap.
+          for (let channel = 0; channel < Math.min(2, this.channels.length); channel++) {
+            const a = this.sample(channel, overlap + offset);
+            const b = this.sample(channel, candidate + offset);
+            dot += a * b;
+            energyA += a * a;
+            energyB += b * b;
+          }
+        }
+        const score = dot / Math.sqrt(energyA * energyB + 1e-12)
+          - 0.02 * Math.abs(shift) / this.searchRadius;
+        if (score > bestScore) {
+          bestScore = score;
+          best = candidate;
+        }
+      }
+      return best;
+    }
+
+    advanceGrain(direction) {
+      if (this.grainIndex === undefined) {
+        this.grain = this.position;
+        this.previousGrain = this.grain - this.hop * direction;
+        this.grainIndex = 0;
+      } else if (this.grainIndex === this.hop) {
+        this.previousGrain = this.grain;
+        this.grain = this.matchingGrain(this.position, direction);
+        this.grainIndex = 0;
+      }
+    }
+
+    process(inputs, [output]) {
+      if (!this.playing || !output.length) return true;
+      const rate = this.rate;
+      const direction = Math.sign(rate);
+      if (direction && this.waitingForDirection) {
+        this.position = direction < 0 ? this.length - 1 : 0;
+        this.waitingForDirection = false;
+      }
+      const stretch = this.preserve && Math.abs(rate) !== 1;
+      for (let index = 0; index < output[0].length; index++) {
+        if (rate === 0) {
+          // Pause holds the exact position and fades the last sample to zero.
+          this.envelope = Math.max(0, this.envelope - 1 / 64);
+          for (let channel = 0; channel < output.length; channel++) {
+            output[channel][index] = (this.lastOutput?.[channel] ?? 0) * this.envelope;
+          }
+          continue;
+        }
+        if (!this.loop && (this.position < 0 || this.position >= this.length)) {
+          this.playing = false;
+          this.port.postMessage({ type: 'ended', run: this.run });
+          break;
+        }
+        if (stretch) this.advanceGrain(direction);
+        else this.grainIndex = undefined;
+        this.envelope = Math.min(1, this.envelope + 1 / 64);
+        const remaining = rate < 0 ? this.position + 1 : this.length - this.position;
+        const tail = this.loop ? 1 : Math.min(1, remaining / Math.abs(rate) / 64);
+        const level = Math.min(this.envelope, tail);
+        this.lastOutput ??= new Float32Array(output.length);
+        for (let channel = 0; channel < output.length; channel++) {
+          let value;
+          if (stretch) {
+            const blend = this.blend[this.grainIndex];
+            const offset = this.grainIndex * direction;
+            const a = this.sample(channel, this.previousGrain + this.hop * direction + offset);
+            const b = this.sample(channel, this.grain + offset);
+            value = a + (b - a) * blend;
+          } else {
+            value = this.varispeed(channel, rate);
+          }
+          this.lastOutput[channel] = value;
+          output[channel][index] = value * level;
+        }
+        if (stretch) this.grainIndex++;
+        this.position += rate;
+        if (this.loop) this.position = this.wrap(this.position);
+      }
+      return true;
+    }
+  }
+
+  registerProcessor('testmixing-file-player', FilePlayer);
+}
 (() => {
   const centre = { x: 400, y: 422 };
   const vertices = [{ x: 400, y: 110 }, { x: 130, y: 578 }, { x: 670, y: 578 }];
@@ -180,6 +361,7 @@
   const mixerError = document.getElementById('mixer-error');
   const players = [1, 2, 3].map(createPlayer);
   let context;
+  let worklet;
   let mixPoint = centre;
   let gains = [1 / 3, 1 / 3, 1 / 3];
 
@@ -187,14 +369,15 @@
     const name = 'Sound ' + number;
     const template = document.getElementById('player-template');
     const card = template.content.firstElementChild.cloneNode(true);
-    const audio = new Audio();
-    audio.preload = 'metadata';
     const player = {
-      name, audio, ready: false, pending: false, request: 0,
+      name, node: null, active: false, loadId: 0, run: 0,
       play: card.querySelector('.play'),
       file: card.querySelector('input[type="file"]'),
       filename: card.querySelector('.file-name'),
-      error: card.querySelector('.error')
+      error: card.querySelector('.error'),
+      loop: card.querySelector('.loop input'),
+      rate: card.querySelector('.rate'),
+      pitch: card.querySelector('.preserve-pitch')
     };
     card.setAttribute('aria-label', name);
     card.querySelector('.player-name').textContent = name;
@@ -203,35 +386,76 @@
     const load = card.querySelector('.load');
     load.setAttribute('aria-label', 'Load ' + name);
     load.addEventListener('click', () => player.file.click());
-    const loop = card.querySelector('.loop input');
-    loop.setAttribute('aria-label', 'Loop ' + name);
-    loop.addEventListener('change', () => { audio.loop = loop.checked; });
-    player.file.addEventListener('change', () => {
+    player.loop.setAttribute('aria-label', 'Loop ' + name);
+    player.rate.setAttribute('aria-label', 'Speed ' + name);
+    player.pitch.setAttribute('aria-label', 'Preserve pitch ' + name);
+    const rateValue = card.querySelector('.rate-value');
+    function updateRate() {
+      const rate = Number(player.rate.value);
+      rateValue.value = rate.toFixed(1) + '×';
+      player.rate.setAttribute('aria-valuetext', rate === 0 ? 'Paused' : rateValue.value);
+      sendSettings(player);
+    }
+    player.rate.addEventListener('input', updateRate);
+    player.rate.addEventListener('dblclick', () => {
+      player.rate.value = 1;
+      updateRate();
+    });
+    player.loop.addEventListener('change', () => sendSettings(player));
+    player.pitch.addEventListener('change', () => sendSettings(player));
+    updateRate();
+
+    player.file.addEventListener('change', async () => {
       const file = player.file.files[0];
       if (!file) return;
+      player.file.value = '';
+      const loadId = ++player.loadId;
       stop(player);
-      player.ready = false;
+      player.node?.disconnect();
+      player.node?.port.close();
+      player.node = null;
       player.error.textContent = '';
       player.filename.textContent = file.name;
       player.filename.title = file.name;
-      const previous = player.url;
-      player.url = URL.createObjectURL(file);
-      audio.src = player.url;
-      if (previous) URL.revokeObjectURL(previous);
-      player.file.value = '';
       renderPlayback();
+      try {
+        ensureAudio();
+        const [buffer] = await Promise.all([
+          file.arrayBuffer().then(data => context.decodeAudioData(data)),
+          worklet
+        ]);
+        if (loadId !== player.loadId) return;
+        const node = new AudioWorkletNode(context, 'testmixing-file-player', {
+          numberOfInputs: 0,
+          numberOfOutputs: 1,
+          outputChannelCount: [buffer.numberOfChannels]
+        });
+        player.node = node;
+        node.port.onmessage = ({ data }) => {
+          if (player.node === node && data.type === 'ended' && data.run === player.run) {
+            player.active = false;
+            renderPlayback();
+          }
+        };
+        node.addEventListener('processorerror', () => {
+          if (player.node !== node) return;
+          node.disconnect();
+          node.port.close();
+          player.node = null;
+          player.active = false;
+          player.error.textContent = 'Could not process this file.';
+          renderPlayback();
+        });
+        const channels = Array.from({ length: buffer.numberOfChannels }, (_, index) =>
+          buffer.getChannelData(index).slice());
+        node.port.postMessage({ type: 'buffer', channels }, channels.map(channel => channel.buffer));
+        sendSettings(player);
+        node.connect(player.gain);
+        renderPlayback();
+      } catch {
+        if (loadId === player.loadId) player.error.textContent = 'Could not load this file.';
+      }
     });
-    audio.addEventListener('loadedmetadata', () => {
-      player.ready = true;
-      renderPlayback();
-    });
-    audio.addEventListener('error', () => {
-      if (!player.url) return;
-      player.ready = false;
-      player.error.textContent = 'Could not play this file.';
-      renderPlayback();
-    });
-    for (const event of ['play', 'pause', 'ended']) audio.addEventListener(event, renderPlayback);
     player.play.addEventListener('click', () => {
       if (isActive(player)) stop(player);
       else start([player]);
@@ -241,66 +465,62 @@
   }
 
   function isActive(player) {
-    return player.pending || (!player.audio.paused && !player.audio.ended);
+    return player.active;
   }
 
   function renderPlayback() {
     const active = players.some(isActive);
-    mixButton.disabled = !players.some(player => player.ready) && !active;
+    mixButton.disabled = !players.some(player => player.node) && !active;
     mixButton.textContent = active ? 'Stop mix' : 'Start mix';
     for (const player of players) {
       const playing = isActive(player);
-      player.play.disabled = !player.ready;
+      player.play.disabled = !player.node;
       player.play.setAttribute('aria-pressed', String(playing));
       player.play.setAttribute('aria-label', (playing ? 'Stop ' : 'Play ') + player.name);
       player.play.querySelector('path').setAttribute('d', playing ? 'M5 5h14v14H5z' : 'M6 3l15 9-15 9z');
     }
   }
 
-  function audioGraph() {
-    if (context) return context;
+  function sendSettings(player) {
+    player.node?.port.postMessage({
+      type: 'settings',
+      rate: Number(player.rate.value),
+      preserve: player.pitch.checked,
+      loop: player.loop.checked
+    });
+  }
+
+  function ensureAudio() {
+    if (context) return;
     const AudioContext = window.AudioContext || window.webkitAudioContext;
-    if (!AudioContext) throw new Error('Web Audio is unavailable.');
+    if (!AudioContext || !window.AudioWorkletNode) throw new Error('AudioWorklet is unavailable.');
     context = new AudioContext();
+    const source = '(' + registerTestMixingPlayer.toString() + ')();';
+    const moduleUrl = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+    worklet = context.audioWorklet.addModule(moduleUrl).finally(() => URL.revokeObjectURL(moduleUrl));
     players.forEach((player, index) => {
-      const source = context.createMediaElementSource(player.audio);
       player.gain = context.createGain();
       player.gain.gain.value = gains[index];
-      source.connect(player.gain).connect(context.destination);
+      player.gain.connect(context.destination);
     });
-    return context;
   }
 
   function start(selected) {
     mixerError.textContent = '';
-    try {
-      const output = audioGraph();
-      output.resume().catch(() => { mixerError.textContent = 'Could not start audio.'; });
-    } catch (error) {
-      mixerError.textContent = error.message || 'Could not start audio.';
-      return;
-    }
+    context.resume().catch(() => { mixerError.textContent = 'Could not start audio.'; });
     for (const player of selected) {
-      if (!player.ready || isActive(player)) continue;
-      const request = ++player.request;
-      player.pending = true;
+      if (!player.node || player.active) continue;
+      player.active = true;
       player.error.textContent = '';
-      player.audio.play().catch(() => {
-        if (request === player.request) player.error.textContent = 'Could not play this file.';
-      }).finally(() => {
-        if (request !== player.request) return;
-        player.pending = false;
-        renderPlayback();
-      });
+      player.node.port.postMessage({ type: 'start', run: ++player.run });
     }
     renderPlayback();
   }
 
   function stop(player) {
-    ++player.request;
-    player.pending = false;
-    player.audio.pause();
-    if (player.ready) player.audio.currentTime = 0;
+    ++player.run;
+    player.active = false;
+    player.node?.port.postMessage({ type: 'stop' });
     renderPlayback();
   }
 

@@ -12,7 +12,7 @@
   .mixer { min-width: 0; display: grid; gap: .45rem; justify-items: center; }
   .mix-board {
     /* At 57.4% width, the SVG's lower vertices align with the centres of the two player columns. */
-    width: min(100%, 56rem, max(25rem, calc((100svh - 19rem) * 2.118)));
+    width: min(100%, 56rem, max(25rem, calc((100svh - 22.5rem) * 2.118)));
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     grid-template-areas: "sound1 sound1" "triangle triangle" "sound2 sound3";
@@ -60,13 +60,18 @@
   .speed-label { display: flex; justify-content: space-between; gap: .5rem; }
   .speed input { width: 100%; margin-inline: 0; }
   @media (max-width: 650px) {
-    main { grid-template-columns: minmax(0, 1fr); gap: 1.15rem; }
+    main { grid-template-columns: minmax(0, 1fr); gap: .75rem; }
     .path-controls { width: min(100%, 26rem); grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
-    .path-controls h1, .path-controls fieldset, .path-controls .speed, #mixer-error { grid-column: 1 / -1; }
-    .path-controls fieldset { display: flex; flex-wrap: wrap; column-gap: .8rem; }
-    #path-toggle { align-self: end; }
+    .path-controls { gap: .4rem .65rem; }
+    .path-controls h1 { font-size: 1rem; align-self: center; }
+    .path-controls fieldset, #mixer-error { grid-column: 1 / -1; }
+    .path-controls fieldset { grid-row: 3; display: flex; flex-wrap: wrap; gap: .25rem .55rem; padding: .3rem .45rem .45rem; font-size: .875rem; }
+    .path-controls .trace { grid-row: 2; }
+    .path-controls .speed { grid-row: 2; align-self: end; }
+    #path-toggle, #path-select { min-height: 2.25rem; padding-block: .25rem; }
     .mix-board { width: min(100%, 38rem); }
-    .stage { width: 68%; }
+    .rate-control { font-size: .875rem; }
+    .player .pitch { min-height: 1.25rem; }
   }
   @media (max-width: 390px) {
     .player-actions, .mix-actions { gap: .25rem; }

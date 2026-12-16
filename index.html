@@ -12,7 +12,7 @@
   .mixer { min-width: 0; display: grid; gap: .45rem; justify-items: center; }
   .mix-board {
     /* At 57.4% width, the SVG's lower vertices align with the centres of the two player columns. */
-    width: min(100%, 56rem, max(25rem, calc((100svh - 22.5rem) * 2.118)));
+    width: min(100%, max(25rem, calc((100svh - 22.75rem) * 2.118)));
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     grid-template-areas: "sound1 sound1" "triangle triangle" "sound2 sound3";

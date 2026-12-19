@@ -112,7 +112,7 @@
         <option value="morph">Spectral Morph</option>
       </select>
     </label>
-    <p id="morph-info" hidden>Sound 1 supplies rhythm and pitch. Sound 2 supplies tone colour. <output id="morph-blend" aria-label="Sound 2 tone colour" aria-live="off"></output></p>
+    <p id="morph-info" hidden>Sound 1 at 0%, cross-synthesis at 50%, Sound 2 at 100%. <output id="morph-blend" aria-label="Morph position" aria-live="off"></output></p>
     <p id="mixer-error" class="error" role="status"></p>
   </section>
   <section class="mixer" aria-label="Sound mixer">
@@ -522,16 +522,21 @@ function registerSpectralMorph() {
         }
         return true;
       }
+      const position = parameters.blend[0];
+      const timbreBlend = Math.min(1, position * 2);
+      const drySound2 = Math.max(0, position * 2 - 1);
       for (let i = 0; i < output[0].length; i++) {
         const index = this.cursor;
         for (let ch = 0; ch < 2; ch++) {
           this.carrier[ch][index] = (carrier[ch] || carrier[0])?.[i] ?? 0;
+          // Read Sound 2 before overwriting the ring to match the STFT's delay.
+          const delayedSound2 = this.modulator[ch][index];
           this.modulator[ch][index] = (modulator[ch] || modulator[0])?.[i] ?? 0;
-          output[ch][i] = this.outputRing[ch][index];
+          output[ch][i] = (1 - drySound2) * this.outputRing[ch][index] + drySound2 * delayedSound2;
           this.outputRing[ch][index] = 0;
         }
         this.cursor = (index + 1) & mask;
-        if (++this.samples % hop === 0) this.synthesize(parameters.blend[0]);
+        if (++this.samples % hop === 0) this.synthesize(timbreBlend);
       }
       return true;
     }

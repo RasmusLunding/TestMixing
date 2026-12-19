@@ -37,7 +37,7 @@
   .player[data-sound="1"] { grid-area: sound1; }
   .player[data-sound="2"] { grid-area: sound2; }
   .player[data-sound="3"] { grid-area: sound3; }
-  [data-mode="morph"] .player[data-sound="3"] { visibility: hidden; }
+  #path-select option:disabled { color: GrayText; }
   #morph-info { margin: 0; font-size: .875rem; }
   .player-meta { display: flex; justify-content: center; align-items: baseline; gap: .35rem; width: 100%; }
   .player-meta .player-name { flex: none; }
@@ -112,7 +112,7 @@
         <option value="morph">Spectral Morph</option>
       </select>
     </label>
-    <p id="morph-info" hidden>Sound 1 at 0%, cross-synthesis at 50%, Sound 2 at 100%. <output id="morph-blend" aria-label="Morph position" aria-live="off"></output></p>
+    <p id="morph-info" hidden>Each edge morphs between two sounds, with full cross-synthesis halfway along. Move inside to blend the three pairs.</p>
     <p id="mixer-error" class="error" role="status"></p>
   </section>
   <section class="mixer" aria-label="Sound mixer">
@@ -436,6 +436,7 @@ function registerSpectralMorph() {
     static get parameterDescriptors() {
       return [
         { name: 'blend', defaultValue: 0.5, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
+        { name: 'level', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
         { name: 'enabled', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' }
       ];
     }
@@ -523,6 +524,7 @@ function registerSpectralMorph() {
         return true;
       }
       const position = parameters.blend[0];
+      const level = parameters.level[0];
       const timbreBlend = Math.min(1, position * 2);
       const drySound2 = Math.max(0, position * 2 - 1);
       for (let i = 0; i < output[0].length; i++) {
@@ -532,11 +534,11 @@ function registerSpectralMorph() {
           // Read Sound 2 before overwriting the ring to match the STFT's delay.
           const delayedSound2 = this.modulator[ch][index];
           this.modulator[ch][index] = (modulator[ch] || modulator[0])?.[i] ?? 0;
-          output[ch][i] = (1 - drySound2) * this.outputRing[ch][index] + drySound2 * delayedSound2;
+          output[ch][i] = level * ((1 - drySound2) * this.outputRing[ch][index] + drySound2 * delayedSound2);
           this.outputRing[ch][index] = 0;
         }
         this.cursor = (index + 1) & mask;
-        if (++this.samples % hop === 0) this.synthesize(timbreBlend);
+        if (++this.samples % hop === 0 && level > 0.00001) this.synthesize(timbreBlend);
       }
       return true;
     }
@@ -552,13 +554,11 @@ function registerSpectralMorph() {
   const mixerError = document.getElementById('mixer-error');
   const modeControl = document.getElementById('mix-mode');
   const morphInfo = document.getElementById('morph-info');
-  const morphReadout = document.getElementById('morph-blend');
+  const morphPairs = [[0, 1], [1, 2], [2, 0]];
   const players = [1, 2, 3].map(createPlayer);
   let context;
   let worklet;
-  let morphNode;
-  let morphOutput;
-  let morphBlend = 0.5;
+  let morphNodes = [];
   let morphMode = false;
   let mixPoint = centre;
   let gains = [1 / 3, 1 / 3, 1 / 3];
@@ -657,7 +657,10 @@ function registerSpectralMorph() {
         node.port.postMessage({ type: 'buffer', channels }, channels.map(channel => channel.buffer));
         sendSettings(player);
         node.connect(player.gain);
-        if (number <= 2) node.connect(morphNode, 0, number - 1);
+        morphPairs.forEach(([first, second], index) => {
+          if (number - 1 === first) node.connect(morphNodes[index], 0, 0);
+          if (number - 1 === second) node.connect(morphNodes[index], 0, 1);
+        });
         renderPlayback();
       } catch {
         if (loadId === player.loadId) player.error.textContent = 'Could not load this file.';
@@ -680,7 +683,7 @@ function registerSpectralMorph() {
   function renderPlayback() {
     const active = players.some(isActive);
     const ready = morphMode
-      ? Boolean(players[0].node && players[1].node)
+      ? players.filter(player => player.node).length >= 2
       : players.some(player => player.node);
     mixButton.disabled = !ready && !active;
     mixButton.textContent = active ? 'Stop mix' : 'Start mix';
@@ -711,24 +714,26 @@ function registerSpectralMorph() {
       .map(register => '(' + register.toString() + ')();').join('\n');
     const moduleUrl = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
     worklet = context.audioWorklet.addModule(moduleUrl).then(() => {
-      morphNode = new AudioWorkletNode(context, 'testmixing-spectral-morph', {
-        numberOfInputs: 2,
-        numberOfOutputs: 1,
-        outputChannelCount: [2],
-        channelCount: 2,
-        channelCountMode: 'explicit'
+      morphNodes = morphPairs.map(() => {
+        const node = new AudioWorkletNode(context, 'testmixing-spectral-morph', {
+          numberOfInputs: 2,
+          numberOfOutputs: 1,
+          outputChannelCount: [2],
+          channelCount: 2,
+          channelCountMode: 'explicit'
+        });
+        node.connect(context.destination);
+        node.addEventListener('processorerror', () => {
+          if (morphMode) {
+            modeControl.value = 'gain';
+            updateMode();
+          }
+          modeControl.querySelector('option[value="morph"]').disabled = true;
+          mixerError.textContent = 'Spectral Morph could not start in this browser.';
+        });
+        return node;
       });
-      morphOutput = context.createGain();
-      morphOutput.gain.value = Number(morphMode);
-      morphNode.connect(morphOutput).connect(context.destination);
-      morphNode.addEventListener('processorerror', () => {
-        if (morphMode) {
-          modeControl.value = 'gain';
-          updateMode();
-        }
-        modeControl.querySelector('option[value="morph"]').disabled = true;
-        mixerError.textContent = 'Spectral Morph could not start in this browser.';
-      });
+      morphNodes.forEach(node => node.parameters.get('enabled').value = Number(morphMode));
       updateMixRouting();
     }).finally(() => URL.revokeObjectURL(moduleUrl));
     players.forEach((player, index) => {
@@ -759,16 +764,25 @@ function registerSpectralMorph() {
 
   mixButton.addEventListener('click', () => {
     if (players.some(isActive)) players.forEach(stop);
-    else start(morphMode ? players.slice(0, 2) : players);
+    else start(players);
   });
 
   function updateMode() {
     morphMode = modeControl.value === 'morph';
-    document.querySelector('main').dataset.mode = morphMode ? 'morph' : 'gain';
     document.getElementById('automata-heading').textContent = morphMode
       ? 'Automata spectral morph' : 'Automata gain mixing';
     morphInfo.hidden = !morphMode;
-    if (morphMode && players[2].active) stop(players[2]);
+    for (const option of selector.options) {
+      option.disabled = morphMode && option.value !== 'triangle';
+    }
+    const selected = morphMode ? 'triangle' : gainPath;
+    if (selector.value !== selected || path !== paths[selected]) {
+      selector.value = selected;
+      changePath(frame !== null);
+    }
+    if (context) {
+      morphNodes.forEach(node => node.parameters.get('enabled').setValueAtTime(Number(morphMode), context.currentTime));
+    }
     updateMixRouting();
     renderPlayback();
   }
@@ -799,11 +813,22 @@ function registerSpectralMorph() {
     dot.setAttribute('cx', mixPoint.x);
     dot.setAttribute('cy', mixPoint.y);
     gains = window.automataPath.weights(mixPoint).map(value => Math.max(0, Math.min(value, 1)));
-    // Project the point onto the Sound 1–2 edge. The third corner is equidistant.
-    morphBlend = gains[1] + 0.5 * gains[2];
-    const value = Math.round(morphBlend * 100) + '%';
-    if (morphReadout.value !== value) morphReadout.value = value;
     updateMixRouting();
+  }
+
+  function getPairBalances(weights) {
+    // Products isolate each edge. At a corner, use its outgoing pair's dry input.
+    const products = morphPairs.map(([first, second]) => weights[first] * weights[second]);
+    const total = products.reduce((sum, product) => sum + product, 0);
+    const corner = weights.indexOf(Math.max(...weights));
+    return morphPairs.map(([first, second], index) => {
+      if (total < 1e-9) return { blend: 0, level: Number(index === corner) };
+      const pairWeight = weights[first] + weights[second];
+      return {
+        blend: pairWeight ? weights[second] / pairWeight : 0,
+        level: products[index] / total
+      };
+    });
   }
 
   function updateMixRouting() {
@@ -812,10 +837,15 @@ function registerSpectralMorph() {
     players.forEach((player, index) => {
       player.gain.gain.setTargetAtTime(morphMode ? 0 : gains[index], time, 0.015);
     });
-    if (!morphNode) return;
-    morphNode.parameters.get('enabled').setValueAtTime(Number(morphMode), time);
-    morphNode.parameters.get('blend').setTargetAtTime(morphBlend, time, 0.025);
-    morphOutput.gain.setTargetAtTime(Number(morphMode), time, 0.015);
+    if (!morphMode || !morphNodes.length) {
+      morphNodes.forEach(node => node.parameters.get('level').setValueAtTime(0, time));
+      return;
+    }
+    const balances = getPairBalances(gains);
+    morphNodes.forEach((node, index) => {
+      node.parameters.get('blend').setTargetAtTime(balances[index].blend, time, 0.025);
+      node.parameters.get('level').setTargetAtTime(balances[index].level, time, 0.025);
+    });
   }
 
   let dragPointer = null;
@@ -858,7 +888,8 @@ function registerSpectralMorph() {
   const pathButton = document.getElementById('path-toggle');
   const speed = document.getElementById('path-speed');
   const duration = document.getElementById('path-duration');
-  let path = paths.trace1;
+  let gainPath = selector.value;
+  let path = paths[gainPath];
   let direction = 'forward';
   let phase = 0;
   let lastTime = null;
@@ -905,12 +936,16 @@ function registerSpectralMorph() {
     trace.setAttribute('d', points.join(' ') + (path.closed ? 'Z' : ''));
   }
 
-  selector.addEventListener('change', () => {
+  function changePath(movePoint) {
     path = paths[selector.value];
     phase = 0;
     lastTime = null;
     drawPath();
-    setMix(path.pointAt(fraction()));
+    if (movePoint) setMix(path.pointAt(fraction()));
+  }
+  selector.addEventListener('change', () => {
+    if (!morphMode) gainPath = selector.value;
+    changePath(true);
   });
   for (const option of document.querySelectorAll('input[name="path-direction"]')) {
     option.addEventListener('change', () => {

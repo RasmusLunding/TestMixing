@@ -54,12 +54,18 @@
     border: 1px solid #d59abd; border-radius: .4rem; background: #291126;
     color: #fff3fa; font-size: .875rem; visibility: hidden; pointer-events: none;
   }
-  .morph-help:not([data-dismissed]):is(:hover, :focus-within) .morph-tooltip { visibility: visible; }
+  .morph-help:not([data-dismissed]):not(:has(details[open])):is(:hover, :focus-within) .morph-tooltip { visibility: visible; }
+  .morph-help:has(details[open]) .morph-tooltip { inset-block-start: auto; inset-block-end: 100%; }
+  .morph-help:not([data-dismissed]):has(details[open] summary:is(:hover, :focus-visible)) .morph-tooltip { visibility: visible; }
   .morph-help-trigger {
-    background: transparent; border: 0; padding: 0; min-height: 0; text-align: left;
+    cursor: pointer;
     text-decoration: underline dotted; text-underline-offset: .15em;
   }
-  .morph-settings .morph-help-trigger:hover { background: transparent; }
+  .morph-parameter-control {
+    display: grid; gap: .15rem; justify-items: end; padding: .3rem .1rem;
+  }
+  .morph-parameter-control input { width: 100%; margin: 0; }
+  .morph-parameter-control output { font-variant-numeric: tabular-nums; }
   .sample-rate { margin: 0; font-size: .875rem; }
   .sample-rate output { font-variant-numeric: tabular-nums; white-space: nowrap; }
   .player-meta { display: flex; justify-content: center; align-items: baseline; gap: .35rem; width: 100%; }
@@ -149,42 +155,59 @@
         <option value="morph">Spectral Morph</option>
       </select>
     </label>
-    <p id="morph-info" hidden>Each edge morphs between two sounds, with full cross-synthesis halfway along. Move inside to blend the three pairs.</p>
+    <p id="morph-info" hidden>Each edge morphs between two sounds, with full cross-synthesis halfway along by default. Move inside to blend the three pairs.</p>
     <div id="morph-settings" class="morph-settings" hidden>
-      <fieldset class="fft-settings">
-        <legend>Spectral Morph FFT</legend>
-        <label class="pitch-shift window-control morph-help"><span>Window</span>
-          <input id="morph-window" type="range" min="8" max="13" step="1" value="10" aria-label="Spectral Morph window" aria-describedby="morph-window-help">
-          <output id="morph-window-value" for="morph-window">1,024 samples</output>
-          <span id="morph-window-help" class="morph-tooltip" role="tooltip">Longer windows resolve finer frequency detail. Shorter windows follow fast changes more closely.</span>
-        </label>
-        <label class="pitch-shift morph-help"><span>Overlap</span>
-          <input id="morph-overlap" type="range" min="1" max="3" step="1" value="2" aria-label="Spectral Morph overlap" aria-describedby="morph-overlap-help">
-          <output id="morph-overlap-value" for="morph-overlap">4×</output>
-          <span id="morph-overlap-help" class="morph-tooltip" role="tooltip">Higher overlap analyses the sound more often, giving the morph more frequent updates at a higher processing cost.</span>
-        </label>
-      </fieldset>
-      <p id="morph-parameters-heading">Other possible parameters</p>
+      <p id="morph-parameters-heading">Morph parameters</p>
       <ul class="morph-parameters" aria-labelledby="morph-parameters-heading">
         <li class="morph-help">
-          <button type="button" class="morph-help-trigger" aria-describedby="morph-breakpoint-help">Morph breakpoint</button>
+          <details>
+            <summary class="morph-help-trigger" aria-describedby="morph-breakpoint-help">Morph breakpoint</summary>
+            <label class="morph-parameter-control">
+              <input id="morph-breakpoint" name="breakpoint" type="range" min="0.1" max="0.9" step="0.01" value="0.5" aria-label="Morph breakpoint" aria-describedby="morph-breakpoint-help">
+              <output for="morph-breakpoint">50%</output>
+            </label>
+          </details>
           <span id="morph-breakpoint-help" class="morph-tooltip" role="tooltip">Move the strongest cross-synthesis along an edge while keeping both corners dry.</span>
         </li>
         <li class="morph-help">
-          <button type="button" class="morph-help-trigger" aria-describedby="morph-amount-help">Morph amount</button>
+          <details>
+            <summary class="morph-help-trigger" aria-describedby="morph-amount-help">Morph amount</summary>
+            <label class="morph-parameter-control">
+              <input id="morph-amount" name="amount" type="range" min="0" max="1" step="0.01" value="1" aria-label="Morph amount" aria-describedby="morph-amount-help">
+              <output for="morph-amount">100%</output>
+            </label>
+          </details>
           <span id="morph-amount-help" class="morph-tooltip" role="tooltip">Set how strongly one sound’s spectral envelope shapes the other at the breakpoint.</span>
         </li>
         <li class="morph-help">
-          <button type="button" class="morph-help-trigger" aria-describedby="morph-direction-help">Cross-synthesis direction</button>
-          <span id="morph-direction-help" class="morph-tooltip" role="tooltip">Swap which sound you hear and which sound provides the spectral shape.</span>
+          <details>
+            <summary class="morph-help-trigger" aria-describedby="morph-direction-help">Cross-synthesis direction</summary>
+            <label class="morph-parameter-control">
+              <input id="morph-direction" name="reverse" type="range" min="0" max="1" step="1" value="0" aria-label="Cross-synthesis direction" aria-describedby="morph-direction-help">
+              <output for="morph-direction">A shaped by B</output>
+            </label>
+          </details>
+          <span id="morph-direction-help" class="morph-tooltip" role="tooltip">Swap which sound you hear and which provides the spectral shape. A is the first sound in each pair (1–2, 2–3, 3–1).</span>
         </li>
         <li class="morph-help">
-          <button type="button" class="morph-help-trigger" aria-describedby="morph-smoothing-help">Spectral smoothing</button>
+          <details>
+            <summary class="morph-help-trigger" aria-describedby="morph-smoothing-help">Spectral smoothing</summary>
+            <label class="morph-parameter-control">
+              <input id="morph-smoothing" name="smoothing" type="range" min="0" max="2" step="0.01" value="1" aria-label="Spectral smoothing" aria-describedby="morph-smoothing-help">
+              <output for="morph-smoothing">100%</output>
+            </label>
+          </details>
           <span id="morph-smoothing-help" class="morph-tooltip" role="tooltip">Choose how closely the morph follows narrow peaks versus the broader tonal shape.</span>
         </li>
         <li class="morph-help">
-          <button type="button" class="morph-help-trigger" aria-describedby="morph-limits-help">Per-band boost and cut limits</button>
-          <span id="morph-limits-help" class="morph-tooltip" role="tooltip">Limit how strongly the morph can amplify or suppress parts of the spectrum.</span>
+          <details>
+            <summary class="morph-help-trigger" aria-describedby="morph-limits-help">Per-band boost and cut limits</summary>
+            <label class="morph-parameter-control">
+              <input id="morph-limits" name="bandLimit" type="range" min="0" max="1.5" step="0.01" value="1" aria-label="Per-band boost and cut limits" aria-describedby="morph-limits-help">
+              <output for="morph-limits">−24.4 / +12.0 dB</output>
+            </label>
+          </details>
+          <span id="morph-limits-help" class="morph-tooltip" role="tooltip">Raise or lower the linked boost and cut limits for each frequency band. At 0 dB the filter applies neither.</span>
         </li>
       </ul>
     </div>
@@ -494,20 +517,20 @@ function registerTestMixingPlayer() {
   registerProcessor('testmixing-file-player', FilePlayer);
 }
 function registerSpectralMorph() {
-  const maxSize = 8192;
-  const plans = Array.from({ length: 6 }, (_, index) => {
-    const size = 2 ** (index + 8);
-    const half = size / 2;
-    const window = Float32Array.from({ length: size }, (_, i) =>
-      Math.sin(Math.PI * (i + 0.5) / size));
-    const sin = Float64Array.from({ length: half }, (_, i) => Math.sin(2 * Math.PI * i / size));
-    const cos = Float64Array.from({ length: half }, (_, i) => Math.cos(2 * Math.PI * i / size));
-    const reverse = new Uint16Array(size);
-    for (let i = 1; i < size; i++) reverse[i] = (reverse[i >> 1] >> 1) | ((i & 1) * half);
-    return { size, half, mask: size - 1, window, sin, cos, reverse };
-  });
+  const size = 1024;
+  const half = size / 2;
+  const overlap = 4;
+  const hop = size / overlap;
+  const normalization = size * overlap / 2;
+  const mask = size - 1;
+  const window = Float32Array.from({ length: size }, (_, i) =>
+    Math.sin(Math.PI * (i + 0.5) / size));
+  const sin = Float64Array.from({ length: half }, (_, i) => Math.sin(2 * Math.PI * i / size));
+  const cos = Float64Array.from({ length: half }, (_, i) => Math.cos(2 * Math.PI * i / size));
+  const reverse = new Uint16Array(size);
+  for (let i = 1; i < size; i++) reverse[i] = (reverse[i >> 1] >> 1) | ((i & 1) * half);
 
-  function transform(real, imag, { size, sin, cos, reverse }, inverse = false) {
+  function transform(real, imag, inverse = false) {
     for (let i = 1; i < size; i++) {
       const j = reverse[i];
       if (j <= i) continue;
@@ -531,7 +554,7 @@ function registerSpectralMorph() {
   }
 
   function stereoRing() {
-    return [new Float32Array(maxSize), new Float32Array(maxSize)];
+    return [new Float32Array(size), new Float32Array(size)];
   }
 
   class Morph extends AudioWorkletProcessor {
@@ -540,8 +563,11 @@ function registerSpectralMorph() {
         { name: 'blend', defaultValue: 0.5, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
         { name: 'level', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
         { name: 'enabled', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
-        { name: 'windowPower', defaultValue: 10, minValue: 8, maxValue: 13, automationRate: 'k-rate' },
-        { name: 'overlapPower', defaultValue: 2, minValue: 1, maxValue: 3, automationRate: 'k-rate' }
+        { name: 'breakpoint', defaultValue: 0.5, minValue: 0.1, maxValue: 0.9, automationRate: 'k-rate' },
+        { name: 'amount', defaultValue: 1, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
+        { name: 'reverse', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
+        { name: 'smoothing', defaultValue: 1, minValue: 0, maxValue: 2, automationRate: 'k-rate' },
+        { name: 'bandLimit', defaultValue: 1, minValue: 0, maxValue: 1.5, automationRate: 'k-rate' }
       ];
     }
 
@@ -551,11 +577,11 @@ function registerSpectralMorph() {
       this.modulator = stereoRing();
       this.outputRing = stereoRing();
       this.rings = [...this.carrier, ...this.modulator, ...this.outputRing];
-      this.real = new Float64Array(maxSize);
-      this.imag = new Float64Array(maxSize);
-      this.carrierPower = new Float64Array(maxSize / 2 + 1);
-      this.modulatorPower = new Float64Array(maxSize / 2 + 1);
-      this.prefix = new Float64Array(maxSize / 2 + 2);
+      this.real = new Float64Array(size);
+      this.imag = new Float64Array(size);
+      this.carrierPower = new Float64Array(half + 1);
+      this.modulatorPower = new Float64Array(half + 1);
+      this.prefix = new Float64Array(half + 2);
       this.cursor = 0;
       this.samples = 0;
     }
@@ -569,52 +595,53 @@ function registerSpectralMorph() {
     }
 
     analyse(ring) {
-      const { size, mask, window } = this.plan;
       for (let i = 0; i < size; i++) this.real[i] = ring[(this.cursor + i) & mask] * window[i];
-      this.imag.fill(0, 0, size);
-      transform(this.real, this.imag, this.plan);
+      this.imag.fill(0);
+      transform(this.real, this.imag);
     }
 
     powerInto(target) {
-      const { half } = this.plan;
       for (let k = 0; k <= half; k++) target[k] += this.real[k] ** 2 + this.imag[k] ** 2;
     }
 
-    envelope(power) {
-      const { half } = this.plan;
+    envelope(power, smoothing) {
       const prefix = this.prefix;
       let total = 0;
       for (let k = 0; k <= half; k++) prefix[k + 1] = total += power[k];
       const floor = Math.max(total * 1e-8, 1e-12);
       for (let k = 0; k <= half; k++) {
-        const radius = Math.max(2, Math.round(k / 8));
+        const radius = Math.round(smoothing * Math.max(2, k / 8));
         const first = Math.max(0, k - radius), last = Math.min(half, k + radius);
         power[k] = (prefix[last + 1] - prefix[first]) / (last - first + 1) + floor;
       }
       return total;
     }
 
-    synthesize(blend) {
-      const { size, half, mask, window } = this.plan;
-      this.modulatorPower.fill(0, 0, half + 1);
-      for (const ring of this.modulator) {
-        this.analyse(ring);
-        this.powerInto(this.modulatorPower);
+    synthesize(blend, smoothing, bandLimit, carrierRings, modulatorRings) {
+      let modulatorEnergy = 0;
+      if (blend && bandLimit) {
+        this.modulatorPower.fill(0);
+        for (const ring of modulatorRings) {
+          this.analyse(ring);
+          this.powerInto(this.modulatorPower);
+        }
+        modulatorEnergy = this.envelope(this.modulatorPower, smoothing);
       }
-      const modulatorEnergy = this.envelope(this.modulatorPower);
       if (modulatorEnergy < 1e-6) blend = 0;
+      const minimumGain = 0.06 ** bandLimit;
+      const maximumGain = 4 ** bandLimit;
 
       for (let channel = 0; channel < 2; channel++) {
-        this.analyse(this.carrier[channel]);
+        this.analyse(carrierRings[channel]);
         if (blend) {
-          this.carrierPower.fill(0, 0, half + 1);
+          this.carrierPower.fill(0);
           this.powerInto(this.carrierPower);
-          const carrierEnergy = this.envelope(this.carrierPower);
+          const carrierEnergy = this.envelope(this.carrierPower, smoothing);
           const level = carrierEnergy / modulatorEnergy;
           for (let k = 0; k <= half; k++) {
             // Interpolate spectral envelopes in dB. Bound boosts in quiet carrier bands.
             const ratio = this.modulatorPower[k] / this.carrierPower[k] * level;
-            const gain = Math.max(0.06, Math.min(4, Math.sqrt(ratio))) ** blend;
+            const gain = Math.max(minimumGain, Math.min(maximumGain, Math.sqrt(ratio))) ** blend;
             this.real[k] *= gain;
             this.imag[k] *= gain;
             if (k > 0 && k < half) {
@@ -623,11 +650,11 @@ function registerSpectralMorph() {
             }
           }
         }
-        transform(this.real, this.imag, this.plan, true);
+        transform(this.real, this.imag, true);
         const ring = this.outputRing[channel];
         for (let i = 0; i < size; i++) {
           // The overlapping squared sine windows sum to overlap / 2.
-          ring[(this.cursor + i) & mask] += this.real[i] * window[i] / this.normalization;
+          ring[(this.cursor + i) & mask] += this.real[i] * window[i] / normalization;
         }
       }
     }
@@ -637,20 +664,22 @@ function registerSpectralMorph() {
         if (this.samples) this.reset();
         return true;
       }
-      const plan = plans[Math.round(parameters.windowPower[0]) - 8];
-      const overlap = 2 ** Math.round(parameters.overlapPower[0]);
-      if (plan !== this.plan || overlap !== this.overlap) {
-        this.plan = plan;
-        this.overlap = overlap;
-        this.normalization = plan.size * overlap / 2;
+      const reverse = parameters.reverse[0] >= 0.5;
+      if (reverse !== this.reverse) {
+        this.reverse = reverse;
         this.reset();
       }
-      const { size, mask } = plan;
-      const hop = size / overlap;
-      const position = parameters.blend[0];
+      const position = reverse ? 1 - parameters.blend[0] : parameters.blend[0];
+      const breakpoint = reverse ? 1 - parameters.breakpoint[0] : parameters.breakpoint[0];
       const level = parameters.level[0];
-      const timbreBlend = Math.min(1, position * 2);
-      const dryMix = Math.max(0, position * 2 - 1);
+      const amount = parameters.amount[0];
+      const smoothing = parameters.smoothing[0];
+      const bandLimit = parameters.bandLimit[0];
+      const timbreBlend = amount * Math.min(1, position / breakpoint);
+      const fadeToDry = Math.max(0, (position - breakpoint) / (1 - breakpoint));
+      const dryMix = amount * fadeToDry + (1 - amount) * position;
+      const carrierRings = reverse ? this.modulator : this.carrier;
+      const modulatorRings = reverse ? this.carrier : this.modulator;
       // Smooth the k-rate changes from triangle movement across the render block.
       let renderedLevel = this.renderedLevel ?? level;
       let renderedDryMix = this.renderedDryMix ?? dryMix;
@@ -661,15 +690,17 @@ function registerSpectralMorph() {
         renderedDryMix += dryStep;
         const index = this.cursor;
         for (let ch = 0; ch < 2; ch++) {
+          // Read the dry input before overwriting either ring to match the STFT delay.
+          const delayedDry = modulatorRings[ch][index];
           this.carrier[ch][index] = (carrier[ch] || carrier[0])?.[i] ?? 0;
-          // Read Sound 2 before overwriting the ring to match the STFT's delay.
-          const delayedSound2 = this.modulator[ch][index];
           this.modulator[ch][index] = (modulator[ch] || modulator[0])?.[i] ?? 0;
-          output[ch][i] = renderedLevel * ((1 - renderedDryMix) * this.outputRing[ch][index] + renderedDryMix * delayedSound2);
+          output[ch][i] = renderedLevel * ((1 - renderedDryMix) * this.outputRing[ch][index] + renderedDryMix * delayedDry);
           this.outputRing[ch][index] = 0;
         }
         this.cursor = (index + 1) & mask;
-        if (++this.samples % hop === 0 && level > 0.00001) this.synthesize(timbreBlend);
+        if (++this.samples % hop === 0 && level > 0.00001) {
+          this.synthesize(timbreBlend, smoothing, bandLimit, carrierRings, modulatorRings);
+        }
       }
       this.renderedLevel = level;
       this.renderedDryMix = dryMix;
@@ -759,10 +790,7 @@ function stopSignalsmith(stretch, time) {
   const modeControl = document.getElementById('mix-mode');
   const morphInfo = document.getElementById('morph-info');
   const morphSettings = document.getElementById('morph-settings');
-  const morphWindow = document.getElementById('morph-window');
-  const morphOverlap = document.getElementById('morph-overlap');
-  const morphWindowValue = document.getElementById('morph-window-value');
-  const morphOverlapValue = document.getElementById('morph-overlap-value');
+  const morphAdjustments = morphSettings.querySelectorAll('.morph-parameter-control input');
   const morphPairs = [[0, 1], [1, 2], [2, 0]];
   let context;
   const players = [1, 2, 3].map(createPlayer);
@@ -1095,7 +1123,6 @@ function stopSignalsmith(stretch, time) {
     context = new AudioContext();
     sampleRateReadout.value = (context.sampleRate / 1000).toLocaleString(undefined, { maximumFractionDigits: 3 }) + ' kHz';
     players.forEach(player => player.updateFftReadouts());
-    updateMorphFftReadouts();
   }
 
   function ensureAudio() {
@@ -1131,7 +1158,7 @@ function stopSignalsmith(stretch, time) {
         return node;
       });
       morphNodes.forEach(node => node.parameters.get('enabled').value = Number(morphMode));
-      applyMorphFftSettings();
+      for (const control of morphAdjustments) applyMorphAdjustment(control);
       updateMixRouting();
     }).finally(() => URL.revokeObjectURL(moduleUrl));
     players.forEach((player, index) => {
@@ -1230,41 +1257,38 @@ function stopSignalsmith(stretch, time) {
     else start(players);
   });
 
-  function updateMorphFftReadouts() {
-    const samples = 2 ** Number(morphWindow.value);
-    const milliseconds = context
-      ? (1000 * samples / context.sampleRate).toLocaleString(undefined, { maximumFractionDigits: 2 })
-      : '';
-    morphWindowValue.value = samples.toLocaleString() + ' samples' + (milliseconds ? ' / ' + milliseconds + ' ms' : '');
-    morphWindow.setAttribute('aria-valuetext', morphWindowValue.value);
-    morphOverlapValue.value = 2 ** Number(morphOverlap.value) + '×';
-    morphOverlap.setAttribute('aria-valuetext', morphOverlapValue.value);
-  }
-
-  function applyMorphFftSettings() {
-    if (!morphNodes.length) return;
-    const time = context.currentTime;
-    const windowPower = Number(morphWindow.value);
-    const overlapPower = Number(morphOverlap.value);
+  function applyMorphAdjustment(control) {
+    const value = Number(control.value);
+    const time = context?.currentTime;
     for (const node of morphNodes) {
-      node.parameters.get('windowPower').setValueAtTime(windowPower, time);
-      node.parameters.get('overlapPower').setValueAtTime(overlapPower, time);
+      node.parameters.get(control.name).setValueAtTime(value, time);
     }
   }
 
-  for (const control of [morphWindow, morphOverlap]) {
-    control.addEventListener('input', updateMorphFftReadouts);
-    control.addEventListener('change', applyMorphFftSettings);
+  for (const control of morphAdjustments) {
+    function updateAdjustment() {
+      const value = Number(control.value);
+      let display = Math.round(value * 100) + '%';
+      if (control.name === 'reverse') {
+        display = value === 0 ? 'A shaped by B' : 'B shaped by A';
+      } else if (control.name === 'bandLimit') {
+        const cut = (-20 * Math.log10(0.06) * value).toFixed(1);
+        const boost = (20 * Math.log10(4) * value).toFixed(1);
+        display = value ? '−' + cut + ' / +' + boost + ' dB' : '0 dB';
+      }
+      control.nextElementSibling.value = display;
+      control.setAttribute('aria-valuetext', display);
+    }
+    updateAdjustment();
+    control.addEventListener('input', () => {
+      updateAdjustment();
+      applyMorphAdjustment(control);
+    });
   }
   for (const help of morphSettings.querySelectorAll('.morph-help')) {
     const show = () => help.removeAttribute('data-dismissed');
     help.addEventListener('pointerenter', show);
     help.addEventListener('focusin', show);
-    const trigger = help.querySelector('.morph-help-trigger');
-    trigger?.addEventListener('click', () => {
-      show();
-      trigger.focus({ preventScroll: true });
-    });
   }
   document.addEventListener('keydown', event => {
     if (event.key !== 'Escape') return;
@@ -1279,13 +1303,6 @@ function stopSignalsmith(stretch, time) {
       ? 'Automata spectral morph' : 'Automata gain and spectral mixing';
     morphInfo.hidden = !morphMode;
     morphSettings.hidden = !morphMode;
-    if (morphMode && !context) {
-      try {
-        ensureAudioContext();
-      } catch {
-        mixerError.textContent = 'Could not determine the audio sample rate.';
-      }
-    }
     const selected = morphMode ? morphPath : gainPath;
     if (selector.value !== selected || path !== paths[selected]) {
       selector.value = selected;

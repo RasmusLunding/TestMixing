@@ -1278,11 +1278,13 @@ function stopSignalsmith(stretch, time) {
       }
       control.nextElementSibling.value = display;
       control.setAttribute('aria-valuetext', display);
+      applyMorphAdjustment(control);
     }
     updateAdjustment();
-    control.addEventListener('input', () => {
+    control.addEventListener('input', updateAdjustment);
+    control.addEventListener('dblclick', () => {
+      control.value = control.defaultValue;
       updateAdjustment();
-      applyMorphAdjustment(control);
     });
   }
   for (const help of morphSettings.querySelectorAll('.morph-help')) {

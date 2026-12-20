@@ -564,6 +564,8 @@ function registerSpectralMorph() {
       for (const ring of this.rings) ring.fill(0);
       this.samples = 0;
       this.cursor = 0;
+      this.renderedLevel = undefined;
+      this.renderedDryMix = undefined;
     }
 
     analyse(ring) {
@@ -648,20 +650,29 @@ function registerSpectralMorph() {
       const position = parameters.blend[0];
       const level = parameters.level[0];
       const timbreBlend = Math.min(1, position * 2);
-      const drySound2 = Math.max(0, position * 2 - 1);
+      const dryMix = Math.max(0, position * 2 - 1);
+      // Smooth the k-rate changes from triangle movement across the render block.
+      let renderedLevel = this.renderedLevel ?? level;
+      let renderedDryMix = this.renderedDryMix ?? dryMix;
+      const levelStep = (level - renderedLevel) / output[0].length;
+      const dryStep = (dryMix - renderedDryMix) / output[0].length;
       for (let i = 0; i < output[0].length; i++) {
+        renderedLevel += levelStep;
+        renderedDryMix += dryStep;
         const index = this.cursor;
         for (let ch = 0; ch < 2; ch++) {
           this.carrier[ch][index] = (carrier[ch] || carrier[0])?.[i] ?? 0;
           // Read Sound 2 before overwriting the ring to match the STFT's delay.
           const delayedSound2 = this.modulator[ch][index];
           this.modulator[ch][index] = (modulator[ch] || modulator[0])?.[i] ?? 0;
-          output[ch][i] = level * ((1 - drySound2) * this.outputRing[ch][index] + drySound2 * delayedSound2);
+          output[ch][i] = renderedLevel * ((1 - renderedDryMix) * this.outputRing[ch][index] + renderedDryMix * delayedSound2);
           this.outputRing[ch][index] = 0;
         }
         this.cursor = (index + 1) & mask;
         if (++this.samples % hop === 0 && level > 0.00001) this.synthesize(timbreBlend);
       }
+      this.renderedLevel = level;
+      this.renderedDryMix = dryMix;
       return true;
     }
   }

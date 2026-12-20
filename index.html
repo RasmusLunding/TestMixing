@@ -557,6 +557,10 @@ function registerSpectralMorph() {
   const morphPairs = [[0, 1], [1, 2], [2, 0]];
   const players = [1, 2, 3].map(createPlayer);
   let context;
+  let output;
+  let mediaOutput;
+  let mediaDestination;
+  let mediaPauseTimer;
   let worklet;
   let morphNodes = [];
   let morphMode = false;
@@ -640,6 +644,7 @@ function registerSpectralMorph() {
         node.port.onmessage = ({ data }) => {
           if (player.node === node && data.type === 'ended' && data.run === player.run) {
             player.active = false;
+            pauseMediaWhenIdle();
             renderPlayback();
           }
         };
@@ -710,6 +715,12 @@ function registerSpectralMorph() {
     const AudioContext = window.AudioContext || window.webkitAudioContext;
     if (!AudioContext || !window.AudioWorkletNode) throw new Error('AudioWorklet is unavailable.');
     context = new AudioContext();
+    output = context.createGain();
+    if (navigator.vendor === 'Apple Computer, Inc.' && /Safari\//.test(navigator.userAgent)) {
+      prepareSafariOutput();
+    } else {
+      output.connect(context.destination);
+    }
     const source = [registerTestMixingPlayer, registerSpectralMorph]
       .map(register => '(' + register.toString() + ')();').join('\n');
     const moduleUrl = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
@@ -722,7 +733,7 @@ function registerSpectralMorph() {
           channelCount: 2,
           channelCountMode: 'explicit'
         });
-        node.connect(context.destination);
+        node.connect(output);
         node.addEventListener('processorerror', () => {
           if (morphMode) {
             modeControl.value = 'gain';
@@ -739,19 +750,73 @@ function registerSpectralMorph() {
     players.forEach((player, index) => {
       player.gain = context.createGain();
       player.gain.gain.value = morphMode ? 0 : gains[index];
-      player.gain.connect(context.destination);
+      player.gain.connect(output);
     });
+  }
+
+  function prepareSafariOutput() {
+    try {
+      // Safari can render Web Audio while its direct speaker output is silent.
+      // Route the mix through a native media element, as a local audio stream.
+      if (navigator.audioSession) navigator.audioSession.type = 'playback';
+      mediaDestination = context.createMediaStreamDestination();
+      mediaOutput = new Audio();
+      mediaOutput.setAttribute('playsinline', '');
+      mediaOutput.srcObject = mediaDestination.stream;
+      output.connect(mediaDestination);
+    } catch {
+      useDirectOutput();
+    }
+  }
+
+  function useDirectOutput() {
+    if (mediaDestination) output.disconnect();
+    if (mediaOutput) {
+      mediaOutput.pause();
+      mediaOutput.srcObject = null;
+    }
+    mediaDestination = null;
+    mediaOutput = null;
+    output.connect(context.destination);
+  }
+
+  function pauseMediaWhenIdle() {
+    if (!mediaOutput || players.some(isActive)) return;
+    clearTimeout(mediaPauseTimer);
+    // Allow the spectral processor's final window to reach the output.
+    mediaPauseTimer = setTimeout(() => {
+      if (!players.some(isActive)) mediaOutput?.pause();
+    }, 60);
   }
 
   function start(selected) {
     mixerError.textContent = '';
-    context.resume().catch(() => { mixerError.textContent = 'Could not start audio.'; });
+    // Request both from the click handler so Safari sees the user gesture.
+    const resume = context.resume();
+    const media = mediaOutput;
+    clearTimeout(mediaPauseTimer);
+    if (media) media.play().catch(error => {
+      if (mediaOutput === media && error.name !== 'AbortError') useDirectOutput();
+    });
+    const requested = [];
     for (const player of selected) {
       if (!player.node || player.active) continue;
       player.active = true;
       player.error.textContent = '';
-      player.node.port.postMessage({ type: 'start', run: ++player.run });
+      const run = ++player.run;
+      requested.push([player, run]);
+      player.node.port.postMessage({ type: 'start', run });
     }
+    function reportAudioFailure() {
+      const current = requested.filter(([player, run]) => player.active && player.run === run);
+      if (!current.length) return;
+      current.forEach(([player]) => stop(player));
+      mixerError.textContent = 'Audio could not start. Press Play again to retry.';
+    }
+    const timer = setTimeout(() => {
+      if (context.state !== 'running') reportAudioFailure();
+    }, 1800);
+    resume.catch(reportAudioFailure).finally(() => clearTimeout(timer));
     renderPlayback();
   }
 
@@ -759,6 +824,7 @@ function registerSpectralMorph() {
     ++player.run;
     player.active = false;
     player.node?.port.postMessage({ type: 'stop' });
+    pauseMediaWhenIdle();
     renderPlayback();
   }
 

@@ -50,7 +50,8 @@
   .rate-control { display: grid; width: min(100%, 14rem); gap: .25rem; }
   .rate-control input { width: 100%; margin: 0; }
   .rate-control output { font-variant-numeric: tabular-nums; }
-  .pitch { font-size: .9rem; }
+  .pitch { font-size: .875rem; flex-wrap: wrap; justify-content: center; }
+  .pitch select { min-height: 1.65rem; padding: 0 .25rem; max-width: 100%; }
   .file-name { font-size: .8rem; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .file-name:empty, .error:empty, #fullscreen[hidden] { display: none; }
   .error { margin: 0; color: #ffd1d1; font-size: .875rem; }
@@ -151,7 +152,13 @@
       <span class="speed-label"><span>Speed</span><output class="rate-value">1.0×</output></span>
       <input class="rate" type="range" min="-101" max="101" step="1" value="51">
     </label>
-    <label class="loop pitch"><input type="checkbox" class="preserve-pitch" checked> Preserve pitch</label>
+    <label class="loop pitch"><span>Preserve pitch</span>
+      <select class="preserve-pitch">
+        <option value="original">Original</option>
+        <option value="signalsmith">Signalsmith</option>
+        <option value="off">Off</option>
+      </select>
+    </label>
     <p class="error" role="status"></p>
   </section>
 </template>
@@ -251,6 +258,10 @@ function registerTestMixingPlayer() {
           this.rate = data.rate;
           this.preserve = data.preserve;
           this.loop = data.loop;
+          break;
+        case 'preserve':
+          this.preserve = data.value;
+          this.grainIndex = undefined;
           break;
         case 'start':
           this.run = data.run;
@@ -545,6 +556,70 @@ function registerSpectralMorph() {
   }
   registerProcessor('testmixing-spectral-morph', Morph);
 }
+const signalsmithUrl = 'https://cdn.jsdelivr.net/npm/signalsmith-stretch@1.3.2/SignalsmithStretch.mjs';
+let signalsmithModule;
+
+function makeStretchBuffers(buffer) {
+  // Signalsmith reads forward. Store separate forward and reversed regions,
+  // with silence between them so the analysis window never sees the other region.
+  const pad = Math.ceil(buffer.sampleRate * 0.16);
+  const span = buffer.length + pad * 2;
+  const channels = Array.from({ length: buffer.numberOfChannels }, (_, index) => {
+    const source = buffer.getChannelData(index);
+    const data = new Float32Array(span * 2);
+    data.set(source, pad);
+    for (let i = 0; i < source.length; i++) data[span + pad + i] = source[source.length - 1 - i];
+    return data;
+  });
+  return { channels, forward: pad / buffer.sampleRate, reverse: (span + pad) / buffer.sampleRate };
+}
+
+async function makeSignalsmithNode(context, buffer) {
+  signalsmithModule ??= import(signalsmithUrl).catch(error => {
+    signalsmithModule = undefined;
+    throw error;
+  });
+  const { default: createStretch } = await signalsmithModule;
+  const node = await createStretch(context, {
+    numberOfInputs: 1,
+    numberOfOutputs: 1,
+    outputChannelCount: [buffer.numberOfChannels]
+  });
+  try {
+    const { channels, forward, reverse } = makeStretchBuffers(buffer);
+    await node.configure({ blockMs: 120, intervalMs: 30, splitComputation: true });
+    await node.addBuffers(channels, channels.map(channel => channel.buffer));
+    return { node, forward, reverse };
+  } catch (error) {
+    node.port.close();
+    throw error;
+  }
+}
+
+function advanceTransport(transport, now, duration) {
+  const position = transport.position + (now - transport.time) * transport.rate;
+  if (transport.loop && duration) return ((position % duration) + duration) % duration;
+  return Math.max(0, Math.min(duration, position));
+}
+
+function scheduleSignalsmith(stretch, transport, duration) {
+  const { time, position, rate, loop } = transport;
+  const reverse = rate < 0;
+  const start = reverse ? stretch.reverse : stretch.forward;
+  return stretch.node.schedule({
+    active: rate !== 0,
+    input: start + (reverse ? duration - position : position),
+    output: time,
+    outputTime: time,
+    rate: Math.abs(rate),
+    loopStart: start,
+    loopEnd: loop ? start + duration : start
+  });
+}
+
+function stopSignalsmith(stretch, time) {
+  return stretch.node.schedule({ active: false, output: time, outputTime: time });
+}
 (() => {
   const centre = { x: 400, y: 422 };
   const vertices = [{ x: 400, y: 110 }, { x: 130, y: 578 }, { x: 670, y: 578 }];
@@ -612,7 +687,10 @@ function registerSpectralMorph() {
       updateRate();
     });
     player.loop.addEventListener('change', () => sendSettings(player));
-    player.pitch.addEventListener('change', () => sendSettings(player));
+    player.pitch.addEventListener('change', () => {
+      player.error.textContent = '';
+      sendSettings(player);
+    });
     updateRate();
 
     player.file.addEventListener('change', async () => {
@@ -624,6 +702,9 @@ function registerSpectralMorph() {
       player.node?.disconnect();
       player.node?.port.close();
       player.node = null;
+      releaseStretch(player);
+      player.bus?.disconnect();
+      player.buffer = null;
       player.error.textContent = '';
       player.filename.textContent = file.name;
       player.filename.title = file.name;
@@ -641,9 +722,17 @@ function registerSpectralMorph() {
           outputChannelCount: [buffer.numberOfChannels]
         });
         player.node = node;
+        player.buffer = buffer;
+        player.bus = context.createGain();
+        player.originalGain = context.createGain();
+        player.stretchGain = context.createGain();
+        player.stretchGain.gain.value = 0;
+        node.connect(player.originalGain).connect(player.bus);
+        player.stretchGain.connect(player.bus);
         node.port.onmessage = ({ data }) => {
           if (player.node === node && data.type === 'ended' && data.run === player.run) {
             player.active = false;
+            endStretchRun(player);
             pauseMediaWhenIdle();
             renderPlayback();
           }
@@ -654,6 +743,10 @@ function registerSpectralMorph() {
           node.port.close();
           player.node = null;
           player.active = false;
+          releaseStretch(player);
+          player.bus.disconnect();
+          player.buffer = null;
+          pauseMediaWhenIdle();
           player.error.textContent = 'Could not process this file.';
           renderPlayback();
         });
@@ -661,10 +754,10 @@ function registerSpectralMorph() {
           buffer.getChannelData(index).slice());
         node.port.postMessage({ type: 'buffer', channels }, channels.map(channel => channel.buffer));
         sendSettings(player);
-        node.connect(player.gain);
+        player.bus.connect(player.gain);
         morphPairs.forEach(([first, second], index) => {
-          if (number - 1 === first) node.connect(morphNodes[index], 0, 0);
-          if (number - 1 === second) node.connect(morphNodes[index], 0, 1);
+          if (number - 1 === first) player.bus.connect(morphNodes[index], 0, 0);
+          if (number - 1 === second) player.bus.connect(morphNodes[index], 0, 1);
         });
         renderPlayback();
       } catch {
@@ -702,11 +795,102 @@ function registerSpectralMorph() {
   }
 
   function sendSettings(player) {
+    const rate = speedAt(Number(player.rate.value));
+    if (player.active && player.transport) {
+      const now = context.currentTime;
+      const duration = player.buffer.duration;
+      const transport = player.transport;
+      if (transport.fresh && rate) {
+        transport.position = rate < 0 ? duration : 0;
+        transport.fresh = false;
+      } else {
+        transport.position = advanceTransport(transport, now, duration);
+      }
+      Object.assign(transport, { time: now, rate, loop: player.loop.checked });
+    }
     player.node?.port.postMessage({
       type: 'settings',
-      rate: speedAt(Number(player.rate.value)),
-      preserve: player.pitch.checked,
+      rate,
+      preserve: player.pitch.value !== 'off' && !player.usingStretch,
       loop: player.loop.checked
+    });
+    syncStretch(player);
+  }
+
+  function routeStretch(player, on) {
+    if (player.usingStretch === on) return;
+    player.usingStretch = on;
+    const time = context.currentTime;
+    player.originalGain.gain.setTargetAtTime(on ? 0 : 1, time, 0.012);
+    player.stretchGain.gain.setTargetAtTime(on ? 1 : 0, time, 0.012);
+    player.node?.port.postMessage({ type: 'preserve', value: player.pitch.value !== 'off' && !on });
+  }
+
+  function endStretchRun(player) {
+    delete player.transport;
+    if (player.stretch) {
+      routeStretch(player, false);
+      stopSignalsmith(player.stretch, context.currentTime + 0.06);
+    }
+  }
+
+  function releaseStretch(player) {
+    const stretch = player.stretch;
+    if (stretch) {
+      stretch.node.disconnect();
+      stretch.node.port.close();
+    }
+    player.stretch = null;
+    player.stretchPending = null;
+    player.usingStretch = false;
+  }
+
+  function syncStretch(player) {
+    if (!player.active || player.pitch.value !== 'signalsmith') {
+      if (player.usingStretch) {
+        routeStretch(player, false);
+        stopSignalsmith(player.stretch, context.currentTime + 0.06);
+      }
+      return;
+    }
+
+    if (player.stretch) {
+      const duration = player.buffer.duration;
+      const transport = player.transport;
+      const time = context.currentTime;
+      const position = advanceTransport(transport, time, duration);
+      scheduleSignalsmith(player.stretch, { ...transport, position, time }, duration);
+      routeStretch(player, true);
+      return;
+    }
+
+    if (player.stretchPending) return;
+    const buffer = player.buffer;
+    player.error.textContent = 'Loading Signalsmith…';
+    player.stretchPending = makeSignalsmithNode(context, buffer).then(stretch => {
+      if (player.buffer !== buffer) {
+        stretch.node.port.close();
+        return;
+      }
+      player.stretch = stretch;
+      stretch.node.connect(player.stretchGain);
+      stretch.node.addEventListener('processorerror', () => {
+        if (player.stretch !== stretch) return;
+        routeStretch(player, false);
+        releaseStretch(player);
+        player.pitch.value = 'original';
+        player.error.textContent = 'Signalsmith stopped. Using Original.';
+        sendSettings(player);
+      });
+      player.error.textContent = '';
+      syncStretch(player);
+    }).catch(() => {
+      if (player.buffer !== buffer || player.pitch.value !== 'signalsmith') return;
+      player.pitch.value = 'original';
+      player.error.textContent = 'Signalsmith could not load. Using Original.';
+      sendSettings(player);
+    }).finally(() => {
+      if (player.buffer === buffer) player.stretchPending = null;
     });
   }
 
@@ -805,7 +989,16 @@ function registerSpectralMorph() {
       player.error.textContent = '';
       const run = ++player.run;
       requested.push([player, run]);
+      const rate = speedAt(Number(player.rate.value));
+      player.transport = {
+        position: rate < 0 ? player.buffer.duration : 0,
+        time: context.currentTime,
+        rate,
+        loop: player.loop.checked,
+        fresh: rate === 0
+      };
       player.node.port.postMessage({ type: 'start', run });
+      syncStretch(player);
     }
     function reportAudioFailure() {
       const current = requested.filter(([player, run]) => player.active && player.run === run);
@@ -824,6 +1017,7 @@ function registerSpectralMorph() {
     ++player.run;
     player.active = false;
     player.node?.port.postMessage({ type: 'stop' });
+    endStretchRun(player);
     pauseMediaWhenIdle();
     renderPlayback();
   }

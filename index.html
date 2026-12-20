@@ -93,9 +93,10 @@
   .fft-settings .pitch-shift { width: 100%; }
   .fft-settings .window-control { grid-template-columns: auto minmax(0, 1fr); }
   .window-control input { grid-column: 1 / -1; grid-row: 2; }
-  .doppler { width: min(100%, 14rem); font-size: .875rem; }
+  .doppler-panel { min-width: 0; font-size: .875rem; }
+  #doppler-players { display: grid; gap: .3rem; }
   .doppler-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .15rem .4rem; }
-  .player .doppler-settings-toggle { min-height: 1.65rem; padding: 0 .3rem; }
+  .doppler .doppler-settings-toggle { min-height: 1.65rem; padding: 0 .3rem; }
   .doppler-controls { display: grid; gap: .3rem; padding-block: .2rem; }
   .doppler-controls[hidden] { display: none; }
   .doppler-controls .rate-control { width: 100%; }
@@ -162,6 +163,10 @@
       </select>
     </label>
     <p id="morph-info" hidden>Each edge morphs between two sounds, with full cross-synthesis halfway along by default. Move inside to blend the three pairs.</p>
+    <fieldset class="doppler-panel">
+      <legend>Doppler delay</legend>
+      <div id="doppler-players"></div>
+    </fieldset>
     <div id="morph-settings" class="morph-settings" hidden>
       <p id="morph-parameters-heading">Morph parameters</p>
       <ul class="morph-parameters" aria-labelledby="morph-parameters-heading">
@@ -277,9 +282,13 @@
         <output>4.0×</output>
       </label>
     </div>
-    <div class="doppler">
+    <p class="error" role="status"></p>
+  </section>
+</template>
+<template id="doppler-template">
+    <div class="doppler" role="group">
       <div class="doppler-actions">
-        <label class="loop"><input class="doppler-enabled" type="checkbox"> Doppler delay</label>
+        <label class="loop"><input class="doppler-enabled" type="checkbox"> <span class="doppler-player-name"></span></label>
         <button class="doppler-settings-toggle" type="button" aria-expanded="false">Settings</button>
       </div>
       <div class="doppler-controls" hidden>
@@ -293,7 +302,7 @@
         </label>
         <label class="rate-control">
           <span class="speed-label"><span>Pitch bend</span><output>50%</output></span>
-          <input class="doppler-pitch" type="range" min="0" max="100" step="1" value="50">
+          <input class="doppler-pitch" type="range" min="0" max="200" step="1" value="50">
         </label>
         <label class="rate-control">
           <span class="speed-label"><span>Wet mix</span><output>50%</output></span>
@@ -301,8 +310,6 @@
         </label>
       </div>
     </div>
-    <p class="error" role="status"></p>
-  </section>
 </template>
 <script>
 // Trace 1: a smooth three-petal curve, interpreted from the supplied drawing.
@@ -868,7 +875,7 @@ function stopSignalsmith(stretch, time) {
     player.rate.setAttribute('aria-label', 'Tape speed mode ' + name);
     player.pitch.setAttribute('aria-label', 'Pitch/Stretch mode ' + name);
     player.pitchOffset.setAttribute('aria-label', 'Signalsmith Pitch ' + name);
-    bindDopplerControls(player, card, number - 1);
+    bindDopplerControls(player, number - 1);
     const pitchValue = card.querySelector('.pitch-offset-value');
     function updatePitchOffset() {
       const semitones = Number(player.pitchOffset.value);
@@ -1023,10 +1030,14 @@ function stopSignalsmith(stretch, time) {
     return player;
   }
 
-  function bindDopplerControls(player, card, index) {
-    const enabled = card.querySelector('.doppler-enabled');
-    const settingsButton = card.querySelector('.doppler-settings-toggle');
-    const panel = card.querySelector('.doppler-controls');
+  function bindDopplerControls(player, index) {
+    const template = document.getElementById('doppler-template');
+    const controls = template.content.firstElementChild.cloneNode(true);
+    controls.setAttribute('aria-label', player.name);
+    controls.querySelector('.doppler-player-name').textContent = player.name;
+    const enabled = controls.querySelector('.doppler-enabled');
+    const settingsButton = controls.querySelector('.doppler-settings-toggle');
+    const panel = controls.querySelector('.doppler-controls');
     panel.id = 'doppler-controls-' + (index + 1);
     settingsButton.setAttribute('aria-controls', panel.id);
     settingsButton.setAttribute('aria-label', 'Doppler delay settings ' + player.name);
@@ -1035,10 +1046,10 @@ function stopSignalsmith(stretch, time) {
       panel.hidden = !open;
       settingsButton.setAttribute('aria-expanded', String(open));
     });
-    const min = card.querySelector('.doppler-min');
-    const max = card.querySelector('.doppler-max');
-    const pitch = card.querySelector('.doppler-pitch');
-    const wet = card.querySelector('.doppler-wet');
+    const min = controls.querySelector('.doppler-min');
+    const max = controls.querySelector('.doppler-max');
+    const pitch = controls.querySelector('.doppler-pitch');
+    const wet = controls.querySelector('.doppler-wet');
     for (const [control, label] of [[enabled, 'Enable Doppler delay'], [min, 'Min delay'], [max, 'Max delay'],
       [pitch, 'Doppler pitch bend'], [wet, 'Doppler wet mix']]) {
       control.setAttribute('aria-label', label + ' ' + player.name);
@@ -1065,6 +1076,7 @@ function stopSignalsmith(stretch, time) {
     enabled.addEventListener('change', updateControls);
     for (const control of [min, max, pitch, wet]) control.addEventListener('input', updateControls);
     updateControls();
+    document.getElementById('doppler-players').append(controls);
   }
 
   function dopplerDelayAt({ minSeconds, maxSeconds }, weight) {
@@ -1079,7 +1091,7 @@ function stopSignalsmith(stretch, time) {
     const settings = player.dopplerSettings;
     const wetAmount = settings.enabled ? settings.wet : 0;
     const seconds = dopplerDelayAt(settings, weight);
-    const movingSeconds = seconds * settings.pitchScale;
+    const movingSeconds = seconds * Math.min(settings.pitchScale, 1);
     const offsetSeconds = seconds - movingSeconds;
     dry.gain.value = 1 - wetAmount;
     wet.gain.value = wetAmount;
@@ -1094,9 +1106,10 @@ function stopSignalsmith(stretch, time) {
       player.bus.connect(fixed).connect(gain).connect(delay);
       return { fixed, gain };
     });
-    delay.connect(wet).connect(mix);
+    const standard = context.createGain();
+    delay.connect(standard).connect(wet).connect(mix);
     player.doppler = {
-      dry, delay, wet, mix, taps, wetAmount, enabled: settings.enabled, pitchScale: settings.pitchScale,
+      dry, delay, wet, mix, standard, taps, wetAmount, enabled: settings.enabled, pitchScale: Math.min(settings.pitchScale, 1),
       from: movingSeconds, target: movingSeconds, start: 0, end: 0,
       tapIndex: 0, offsetFrom: offsetSeconds, offsetTarget: offsetSeconds,
       offsetGoal: offsetSeconds, offsetEnd: 0, offsetTimer: null
@@ -1108,6 +1121,7 @@ function stopSignalsmith(stretch, time) {
     const effect = player.doppler;
     if (!effect) return;
     clearTimeout(effect.offsetTimer);
+    clearTimeout(effect.boost?.settleTimer);
     effect.mix.disconnect();
     player.doppler = null;
   }
@@ -1147,6 +1161,81 @@ function stopSignalsmith(stretch, time) {
     Object.assign(effect, { tapIndex: next, offsetFrom: effect.offsetTarget, offsetTarget: effect.offsetGoal, offsetEnd: end });
   }
 
+  function moveDopplerHead(head, target, time, duration = 0) {
+    const from = time >= head.end ? head.target
+      : head.from + (head.target - head.from) * (time - head.start) / (head.end - head.start);
+    const parameter = head.delay.delayTime;
+    parameter.cancelScheduledValues(time);
+    parameter.setValueAtTime(duration ? from : target, time);
+    if (duration) parameter.linearRampToValueAtTime(target, time + duration);
+    Object.assign(head, { from, target, start: time, end: time + duration });
+  }
+
+  function crossfadeDopplerHead(boost, seconds, time) {
+    const next = 1 - boost.index;
+    const incoming = boost.heads[next];
+    const outgoing = boost.heads[boost.index];
+    moveDopplerHead(incoming, seconds, time);
+    outgoing.gain.gain.setValueAtTime(1, time);
+    outgoing.gain.gain.linearRampToValueAtTime(0, time + 0.02);
+    incoming.gain.gain.setValueAtTime(0, time);
+    incoming.gain.gain.linearRampToValueAtTime(1, time + 0.02);
+    boost.index = next;
+    boost.fadeEnd = time + 0.02;
+  }
+
+  function updateBoostedDoppler(player, seconds, time) {
+    const effect = player.doppler;
+    if (!effect.boost) {
+      const output = context.createGain();
+      output.gain.value = 0;
+      output.connect(effect.wet);
+      const heads = [1, 0].map(level => {
+        const delay = context.createDelay(2);
+        const gain = context.createGain();
+        delay.delayTime.value = seconds;
+        gain.gain.value = level;
+        player.bus.connect(delay).connect(gain).connect(output);
+        return { delay, gain, from: seconds, target: seconds, start: time, end: time };
+      });
+      effect.boost = { output, heads, index: 0, seconds, fadeEnd: time, active: false };
+    }
+
+    const boost = effect.boost;
+    if (!boost.active || context.state !== 'running') {
+      clearTimeout(boost.settleTimer);
+      boost.heads.forEach((head, index) => {
+        head.gain.gain.cancelScheduledValues(time);
+        head.gain.gain.setValueAtTime(index === 0 ? 1 : 0, time);
+        moveDopplerHead(head, seconds, time);
+      });
+      Object.assign(boost, { active: true, index: 0, seconds, fadeEnd: time });
+      effect.standard.gain.setTargetAtTime(0, time, 0.012);
+      boost.output.gain.setTargetAtTime(1, time, 0.012);
+      return;
+    }
+
+    const change = seconds - boost.seconds;
+    if (!change) return;
+    boost.seconds = seconds;
+    const movement = change * player.dopplerSettings.pitchScale;
+    const duration = Math.max(0.033, Math.abs(movement) / 0.9);
+    for (const head of boost.heads) {
+      moveDopplerHead(head, Math.max(0, Math.min(2, head.target + movement)), time, duration);
+    }
+
+    // Re-anchor a muted head as the stronger bend drifts away from the requested delay.
+    if (time >= boost.fadeEnd && Math.abs(boost.heads[boost.index].target - seconds) > 0.012) {
+      crossfadeDopplerHead(boost, seconds, time);
+    }
+    clearTimeout(boost.settleTimer);
+    boost.settleTimer = setTimeout(() => {
+      if (boost.active && context.state === 'running') {
+        crossfadeDopplerHead(boost, boost.seconds, context.currentTime);
+      }
+    }, (duration + 0.03) * 1000);
+  }
+
   function updateDoppler(player, weight, time) {
     const effect = player.doppler;
     const settings = player.dopplerSettings;
@@ -1156,10 +1245,17 @@ function stopSignalsmith(stretch, time) {
       effect.wet.gain.setTargetAtTime(wetAmount, time, 0.012);
       effect.wetAmount = wetAmount;
     }
-    if (!settings.enabled) {
+    if (effect.boost?.active && (!settings.enabled || settings.pitchScale <= 1)) {
+      clearTimeout(effect.boost.settleTimer);
+      effect.boost.active = false;
+      effect.boost.output.gain.setTargetAtTime(0, time, 0.012);
+      effect.standard.gain.setTargetAtTime(1, time, 0.012);
+    }
+    if (!settings.enabled || settings.pitchScale > 1) {
       clearTimeout(effect.offsetTimer);
       effect.offsetTimer = null;
       effect.enabled = false;
+      if (settings.enabled) updateBoostedDoppler(player, dopplerDelayAt(settings, weight), time);
       return;
     }
 
@@ -1405,7 +1501,8 @@ function stopSignalsmith(stretch, time) {
       player.doppler?.wetAmount
         ? Math.max(player.dopplerSettings.maxSeconds,
           Math.max(player.doppler.from, player.doppler.target)
-          + Math.max(player.doppler.offsetFrom, player.doppler.offsetTarget))
+          + Math.max(player.doppler.offsetFrom, player.doppler.offsetTarget),
+          ...(player.doppler.boost?.active ? player.doppler.boost.heads.map(head => Math.max(head.from, head.target)) : []))
         : 0));
     mediaPauseTimer = setTimeout(() => {
       if (!players.some(isActive)) mediaOutput?.pause();

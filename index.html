@@ -1302,7 +1302,7 @@ function stopSignalsmith(stretch, time) {
   function updateMode() {
     morphMode = modeControl.value === 'morph';
     document.getElementById('automata-heading').textContent = morphMode
-      ? 'Automata spectral morph' : 'Automata gain mixing';
+      ? 'Automata spectral morphing' : 'Automata gain mixing';
     morphInfo.hidden = !morphMode;
     morphSettings.hidden = !morphMode;
     const selected = morphMode ? morphPath : gainPath;

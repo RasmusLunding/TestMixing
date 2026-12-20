@@ -169,7 +169,7 @@
       <label class="loop"><input type="checkbox"> Loop</label>
     </div>
     <label class="rate-control">
-      <span class="speed-label"><span>Speed</span><output class="rate-value">1.0×</output></span>
+      <span class="speed-label"><span>Tape speed mode</span><output class="rate-value">1.0×</output></span>
       <input class="rate" type="range" min="-101" max="101" step="1" value="51">
     </label>
     <label class="loop pitch"><span>Pitch/Stretch mode</span>
@@ -714,7 +714,7 @@ function stopSignalsmith(stretch, time) {
     load.setAttribute('aria-label', 'Load ' + name);
     load.addEventListener('click', () => player.file.click());
     player.loop.setAttribute('aria-label', 'Loop ' + name);
-    player.rate.setAttribute('aria-label', 'Speed ' + name);
+    player.rate.setAttribute('aria-label', 'Tape speed mode ' + name);
     player.pitch.setAttribute('aria-label', 'Pitch/Stretch mode ' + name);
     player.pitchOffset.setAttribute('aria-label', 'Signalsmith Pitch ' + name);
     const pitchValue = card.querySelector('.pitch-offset-value');
@@ -1140,7 +1140,7 @@ function stopSignalsmith(stretch, time) {
     document.getElementById('automata-heading').textContent = morphMode
       ? 'Automata spectral morph' : 'Automata gain mixing';
     morphInfo.hidden = !morphMode;
-    const selected = morphMode ? 'triangle' : gainPath;
+    const selected = morphMode ? morphPath : gainPath;
     if (selector.value !== selected || path !== paths[selected]) {
       selector.value = selected;
       changePath(frame !== null);
@@ -1254,6 +1254,7 @@ function stopSignalsmith(stretch, time) {
   const speed = document.getElementById('path-speed');
   const duration = document.getElementById('path-duration');
   let gainPath = selector.value;
+  let morphPath = 'triangle';
   let path = paths[gainPath];
   let direction = 'forward';
   let phase = 0;
@@ -1309,7 +1310,8 @@ function stopSignalsmith(stretch, time) {
     if (movePoint) setMix(path.pointAt(fraction()));
   }
   selector.addEventListener('change', () => {
-    if (!morphMode) gainPath = selector.value;
+    if (morphMode) morphPath = selector.value;
+    else gainPath = selector.value;
     changePath(true);
   });
   for (const option of document.querySelectorAll('input[name="path-direction"]')) {

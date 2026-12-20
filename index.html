@@ -12,7 +12,7 @@
   .mixer { min-width: 0; display: grid; gap: .45rem; justify-items: center; }
   .mix-board {
     /* At 57.4% width, the SVG's lower vertices align with the centres of the two player columns. */
-    width: min(100%, max(25rem, calc((100svh - 25.75rem) * 2.118)));
+    width: min(100%, max(25rem, calc((100svh - 28.25rem) * 2.118)));
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     grid-template-areas: "sound1 sound1" "triangle triangle" "sound2 sound3";
@@ -22,7 +22,7 @@
   }
   @media (min-width: 651px) {
     .mix-board:has(.fft-settings:not([hidden])) {
-      width: min(100%, max(25rem, calc((100svh - 30.75rem) * 2.118)));
+      width: min(100%, max(25rem, calc((100svh - 33.25rem) * 2.118)));
     }
   }
   button, select { font: inherit; color: inherit; background: #591745; border: 1px solid #d59abd; border-radius: .4rem; padding: .5rem .7rem; min-height: 2.75rem; cursor: pointer; }
@@ -62,7 +62,8 @@
   }
   .pitch-shift input { width: 100%; margin: 0; }
   .pitch-shift output { min-width: 3.6em; text-align: right; font-variant-numeric: tabular-nums; }
-  .pitch-shift:has(input:disabled) { opacity: .6; }
+  .signalsmith-pitch { font-size: .875rem; }
+  .signalsmith-pitch:has(input:disabled) { opacity: .6; }
   .fft-settings { display: grid; width: min(100%, 14rem); gap: .15rem; }
   .fft-settings[hidden] { display: none; }
   .fft-settings .pitch-shift { width: 100%; }
@@ -174,9 +175,9 @@
         <option value="signalsmith">Signalsmith FFT</option>
       </select>
     </label>
-    <label class="pitch-shift"><span>Pitch</span>
+    <label class="rate-control signalsmith-pitch">
+      <span class="speed-label"><span>Signalsmith Pitch</span><output class="pitch-offset-value">1.0×</output></span>
       <input class="pitch-offset" type="range" min="-48" max="48" step="0.1" value="0" disabled>
-      <output class="pitch-offset-value">0.0 st</output>
     </label>
     <div class="fft-settings" hidden>
       <label class="pitch-shift"><span>Window</span>
@@ -710,13 +711,14 @@ function stopSignalsmith(stretch, time) {
     player.loop.setAttribute('aria-label', 'Loop ' + name);
     player.rate.setAttribute('aria-label', 'Speed ' + name);
     player.pitch.setAttribute('aria-label', 'Preserve pitch ' + name);
-    player.pitchOffset.setAttribute('aria-label', 'Pitch shift ' + name);
+    player.pitchOffset.setAttribute('aria-label', 'Signalsmith Pitch ' + name);
     const pitchValue = card.querySelector('.pitch-offset-value');
     function updatePitchOffset() {
       const semitones = Number(player.pitchOffset.value);
-      const value = (semitones > 0 ? '+' : '') + semitones.toFixed(1);
-      pitchValue.value = value + ' st';
-      player.pitchOffset.setAttribute('aria-valuetext', value + ' semitones');
+      const factor = Number((2 ** (semitones / 12)).toFixed(4));
+      const value = Number.isInteger(factor) ? factor.toFixed(1) : String(factor);
+      pitchValue.value = value + '×';
+      player.pitchOffset.setAttribute('aria-valuetext', value + ' times');
       syncStretch(player);
     }
     player.pitchOffset.addEventListener('input', updatePitchOffset);

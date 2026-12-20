@@ -93,6 +93,10 @@
   .fft-settings .pitch-shift { width: 100%; }
   .fft-settings .window-control { grid-template-columns: auto minmax(0, 1fr); }
   .window-control input { grid-column: 1 / -1; grid-row: 2; }
+  .doppler { width: min(100%, 14rem); font-size: .875rem; }
+  .doppler summary { cursor: pointer; }
+  .doppler-controls { display: grid; gap: .3rem; padding-block: .2rem; }
+  .doppler-controls .rate-control { width: 100%; }
   .pitch select { min-height: 1.65rem; padding: 0 .25rem; max-width: 100%; }
   .file-name { font-size: .8rem; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .file-name:empty, .error:empty, #fullscreen[hidden] { display: none; }
@@ -271,6 +275,24 @@
         <output>4.0×</output>
       </label>
     </div>
+    <details class="doppler">
+      <summary>Doppler delay</summary>
+      <div class="doppler-controls">
+        <label><input class="doppler-enabled" type="checkbox"> Enable</label>
+        <label class="rate-control">
+          <span class="speed-label"><span>Min delay</span><output>20 ms</output></span>
+          <input class="doppler-min" type="range" min="0" max="320" step="1" value="20">
+        </label>
+        <label class="rate-control">
+          <span class="speed-label"><span>Max delay</span><output>320 ms</output></span>
+          <input class="doppler-max" type="range" min="20" max="1000" step="1" value="320">
+        </label>
+        <label class="rate-control">
+          <span class="speed-label"><span>Wet mix</span><output>100%</output></span>
+          <input class="doppler-wet" type="range" min="0" max="100" step="1" value="100">
+        </label>
+      </div>
+    </details>
     <p class="error" role="status"></p>
   </section>
 </template>
@@ -838,6 +860,7 @@ function stopSignalsmith(stretch, time) {
     player.rate.setAttribute('aria-label', 'Tape speed mode ' + name);
     player.pitch.setAttribute('aria-label', 'Pitch/Stretch mode ' + name);
     player.pitchOffset.setAttribute('aria-label', 'Signalsmith Pitch ' + name);
+    bindDopplerControls(player, card, number - 1);
     const pitchValue = card.querySelector('.pitch-offset-value');
     function updatePitchOffset() {
       const semitones = Number(player.pitchOffset.value);
@@ -918,6 +941,7 @@ function stopSignalsmith(stretch, time) {
       player.node?.port.close();
       player.node = null;
       releaseStretch(player);
+      releaseDoppler(player);
       player.bus?.disconnect();
       player.buffer = null;
       player.error.textContent = '';
@@ -959,6 +983,7 @@ function stopSignalsmith(stretch, time) {
           player.node = null;
           player.active = false;
           releaseStretch(player);
+          releaseDoppler(player);
           player.bus.disconnect();
           player.buffer = null;
           pauseMediaWhenIdle();
@@ -969,10 +994,11 @@ function stopSignalsmith(stretch, time) {
           buffer.getChannelData(index).slice());
         node.port.postMessage({ type: 'buffer', channels }, channels.map(channel => channel.buffer));
         sendSettings(player);
-        player.bus.connect(player.gain);
+        const mixSource = connectDoppler(player, gains[number - 1]);
+        mixSource.connect(player.gain);
         morphPairs.forEach(([first, second], index) => {
-          if (number - 1 === first) player.bus.connect(morphNodes[index], 0, 0);
-          if (number - 1 === second) player.bus.connect(morphNodes[index], 0, 1);
+          if (number - 1 === first) mixSource.connect(morphNodes[index], 0, 0);
+          if (number - 1 === second) mixSource.connect(morphNodes[index], 0, 1);
         });
         renderPlayback();
       } catch {
@@ -987,6 +1013,101 @@ function stopSignalsmith(stretch, time) {
     if (number === 1) board.prepend(card);
     else board.append(card);
     return player;
+  }
+
+  function bindDopplerControls(player, card, index) {
+    const enabled = card.querySelector('.doppler-enabled');
+    const min = card.querySelector('.doppler-min');
+    const max = card.querySelector('.doppler-max');
+    const wet = card.querySelector('.doppler-wet');
+    for (const [control, label] of [[enabled, 'Enable Doppler delay'], [min, 'Min delay'], [max, 'Max delay'], [wet, 'Doppler wet mix']]) {
+      control.setAttribute('aria-label', label + ' ' + player.name);
+    }
+
+    function updateControls() {
+      min.max = max.value;
+      max.min = min.value;
+      for (const [control, unit] of [[min, ' ms'], [max, ' ms'], [wet, '%']]) {
+        const display = control.value + unit;
+        control.parentElement.querySelector('output').value = display;
+        control.setAttribute('aria-valuetext', display);
+      }
+      player.dopplerSettings = {
+        enabled: enabled.checked,
+        minSeconds: Number(min.value) / 1000,
+        maxSeconds: Number(max.value) / 1000,
+        wet: Number(wet.value) / 100
+      };
+      if (player.doppler) updateDoppler(player, gains[index], context.currentTime);
+    }
+
+    enabled.addEventListener('change', updateControls);
+    for (const control of [min, max, wet]) control.addEventListener('input', updateControls);
+    updateControls();
+  }
+
+  function dopplerDelayAt({ minSeconds, maxSeconds }, weight) {
+    return minSeconds + (maxSeconds - minSeconds) * (1 - weight);
+  }
+
+  function connectDoppler(player, weight) {
+    const dry = context.createGain();
+    const delay = context.createDelay(1);
+    const wet = context.createGain();
+    const mix = context.createGain();
+    const settings = player.dopplerSettings;
+    const wetAmount = settings.enabled ? settings.wet : 0;
+    const seconds = dopplerDelayAt(settings, weight);
+    dry.gain.value = 1 - wetAmount;
+    wet.gain.value = wetAmount;
+    delay.delayTime.value = seconds;
+    player.bus.connect(dry).connect(mix);
+    player.bus.connect(delay).connect(wet).connect(mix);
+    player.doppler = {
+      dry, delay, wet, mix, wetAmount, enabled: settings.enabled,
+      from: seconds, target: seconds, start: 0, end: 0
+    };
+    return mix;
+  }
+
+  function releaseDoppler(player) {
+    const effect = player.doppler;
+    if (!effect) return;
+    effect.mix.disconnect();
+    player.doppler = null;
+  }
+
+  function updateDoppler(player, weight, time) {
+    const effect = player.doppler;
+    const settings = player.dopplerSettings;
+    const wetAmount = settings.enabled ? settings.wet : 0;
+    if (wetAmount !== effect.wetAmount) {
+      effect.dry.gain.setTargetAtTime(1 - wetAmount, time, 0.012);
+      effect.wet.gain.setTargetAtTime(wetAmount, time, 0.012);
+      effect.wetAmount = wetAmount;
+    }
+    if (!settings.enabled) {
+      effect.enabled = false;
+      return;
+    }
+
+    const target = dopplerDelayAt(settings, weight);
+    if (effect.enabled && effect.target === target) return;
+    const delayTime = effect.delay.delayTime;
+    delayTime.cancelScheduledValues(time);
+    if (!effect.enabled) {
+      delayTime.setValueAtTime(target, time);
+      Object.assign(effect, { enabled: true, from: target, target, start: time, end: time });
+      return;
+    }
+
+    const from = time >= effect.end ? effect.target
+      : effect.from + (effect.target - effect.from) * (time - effect.start) / (effect.end - effect.start);
+    // Keep an abrupt jump of the dot from making the delay's read position stop or reverse.
+    const end = time + Math.max(0.033, Math.abs(target - from) / 0.5);
+    delayTime.setValueAtTime(from, time);
+    delayTime.linearRampToValueAtTime(target, end);
+    Object.assign(effect, { from, target, start: time, end });
   }
 
   function isActive(player) {
@@ -1197,10 +1318,14 @@ function stopSignalsmith(stretch, time) {
   function pauseMediaWhenIdle() {
     if (!mediaOutput || players.some(isActive)) return;
     clearTimeout(mediaPauseTimer);
-    // Allow the spectral processor's final window to reach the output.
+    // Allow the longest active delay and the spectral processor's final window to reach the output.
+    const tailSeconds = Math.max(0, ...players.map(player =>
+      player.doppler?.wetAmount
+        ? Math.max(player.dopplerSettings.maxSeconds, player.doppler.from, player.doppler.target)
+        : 0));
     mediaPauseTimer = setTimeout(() => {
       if (!players.some(isActive)) mediaOutput?.pause();
-    }, 60);
+    }, 60 + tailSeconds * 1000);
   }
 
   function start(selected) {
@@ -1362,10 +1487,11 @@ function stopSignalsmith(stretch, time) {
   }
 
   function updateMixRouting() {
-    if (!context) return;
+    if (!output) return;
     const time = context.currentTime;
     players.forEach((player, index) => {
       player.gain.gain.setTargetAtTime(morphMode ? 0 : gains[index], time, 0.015);
+      if (player.doppler) updateDoppler(player, gains[index], time);
     });
     if (!morphMode || !morphNodes.length) {
       morphNodes.forEach(node => node.parameters.get('level').setValueAtTime(0, time));

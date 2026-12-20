@@ -129,7 +129,7 @@
 <body>
 <main aria-label="TestMixing">
   <section class="path-controls" aria-labelledby="automata-heading">
-    <h1 id="automata-heading">Automata gain and spectral mixing</h1>
+    <h1 id="automata-heading">Automata gain mixing</h1>
     <button id="path-toggle" type="button" aria-pressed="false">Start path</button>
     <label class="trace">Trace
       <select id="path-select">
@@ -1302,7 +1302,7 @@ function stopSignalsmith(stretch, time) {
   function updateMode() {
     morphMode = modeControl.value === 'morph';
     document.getElementById('automata-heading').textContent = morphMode
-      ? 'Automata spectral morph' : 'Automata gain and spectral mixing';
+      ? 'Automata spectral morph' : 'Automata gain mixing';
     morphInfo.hidden = !morphMode;
     morphSettings.hidden = !morphMode;
     const selected = morphMode ? morphPath : gainPath;

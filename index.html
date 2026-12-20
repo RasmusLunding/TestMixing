@@ -288,8 +288,12 @@
           <input class="doppler-max" type="range" min="0" max="1000" step="1" value="100">
         </label>
         <label class="rate-control">
-          <span class="speed-label"><span>Wet mix</span><output>100%</output></span>
-          <input class="doppler-wet" type="range" min="0" max="100" step="1" value="100">
+          <span class="speed-label"><span>Pitch bend</span><output>50%</output></span>
+          <input class="doppler-pitch" type="range" min="0" max="100" step="1" value="50">
+        </label>
+        <label class="rate-control">
+          <span class="speed-label"><span>Wet mix</span><output>50%</output></span>
+          <input class="doppler-wet" type="range" min="0" max="100" step="1" value="50">
         </label>
       </div>
     </details>
@@ -814,7 +818,6 @@ function stopSignalsmith(stretch, time) {
   const morphSettings = document.getElementById('morph-settings');
   const morphAdjustments = morphSettings.querySelectorAll('.morph-parameter-control input');
   const morphPairs = [[0, 1], [1, 2], [2, 0]];
-  const dopplerPitchScale = 0.5;
   let context;
   const players = [1, 2, 3].map(createPlayer);
   let output;
@@ -1020,15 +1023,17 @@ function stopSignalsmith(stretch, time) {
     const enabled = card.querySelector('.doppler-enabled');
     const min = card.querySelector('.doppler-min');
     const max = card.querySelector('.doppler-max');
+    const pitch = card.querySelector('.doppler-pitch');
     const wet = card.querySelector('.doppler-wet');
-    for (const [control, label] of [[enabled, 'Enable Doppler delay'], [min, 'Min delay'], [max, 'Max delay'], [wet, 'Doppler wet mix']]) {
+    for (const [control, label] of [[enabled, 'Enable Doppler delay'], [min, 'Min delay'], [max, 'Max delay'],
+      [pitch, 'Doppler pitch bend'], [wet, 'Doppler wet mix']]) {
       control.setAttribute('aria-label', label + ' ' + player.name);
     }
 
     function updateControls() {
       min.max = max.value;
       max.min = min.value;
-      for (const [control, unit] of [[min, ' ms'], [max, ' ms'], [wet, '%']]) {
+      for (const [control, unit] of [[min, ' ms'], [max, ' ms'], [pitch, '%'], [wet, '%']]) {
         const display = control.value + unit;
         control.parentElement.querySelector('output').value = display;
         control.setAttribute('aria-valuetext', display);
@@ -1037,13 +1042,14 @@ function stopSignalsmith(stretch, time) {
         enabled: enabled.checked,
         minSeconds: Number(min.value) / 1000,
         maxSeconds: Number(max.value) / 1000,
+        pitchScale: Number(pitch.value) / 100,
         wet: Number(wet.value) / 100
       };
       if (player.doppler) updateDoppler(player, gains[index], context.currentTime);
     }
 
     enabled.addEventListener('change', updateControls);
-    for (const control of [min, max, wet]) control.addEventListener('input', updateControls);
+    for (const control of [min, max, pitch, wet]) control.addEventListener('input', updateControls);
     updateControls();
   }
 
@@ -1059,7 +1065,7 @@ function stopSignalsmith(stretch, time) {
     const settings = player.dopplerSettings;
     const wetAmount = settings.enabled ? settings.wet : 0;
     const seconds = dopplerDelayAt(settings, weight);
-    const movingSeconds = seconds * dopplerPitchScale;
+    const movingSeconds = seconds * settings.pitchScale;
     const offsetSeconds = seconds - movingSeconds;
     dry.gain.value = 1 - wetAmount;
     wet.gain.value = wetAmount;
@@ -1076,7 +1082,7 @@ function stopSignalsmith(stretch, time) {
     });
     delay.connect(wet).connect(mix);
     player.doppler = {
-      dry, delay, wet, mix, taps, wetAmount, enabled: settings.enabled,
+      dry, delay, wet, mix, taps, wetAmount, enabled: settings.enabled, pitchScale: settings.pitchScale,
       from: movingSeconds, target: movingSeconds, start: 0, end: 0,
       tapIndex: 0, offsetFrom: offsetSeconds, offsetTarget: offsetSeconds,
       offsetGoal: offsetSeconds, offsetEnd: 0, offsetTimer: null
@@ -1144,7 +1150,10 @@ function stopSignalsmith(stretch, time) {
     }
 
     const seconds = dopplerDelayAt(settings, weight);
-    const target = seconds * dopplerPitchScale;
+    const pitchScale = settings.pitchScale;
+    const previousScale = effect.pitchScale;
+    effect.pitchScale = pitchScale;
+    const target = seconds * pitchScale;
     const offset = seconds - target;
     const delayTime = effect.delay.delayTime;
     if (!effect.enabled || context.state !== 'running') {
@@ -1162,7 +1171,8 @@ function stopSignalsmith(stretch, time) {
     const from = time >= effect.end ? effect.target
       : effect.from + (effect.target - effect.from) * (time - effect.start) / (effect.end - effect.start);
     // Keep an abrupt jump of the dot from making the delay's read position stop or reverse.
-    const end = time + Math.max(0.033, Math.abs(target - from) / (0.5 * dopplerPitchScale));
+    const maxSlew = 0.5 * Math.max(pitchScale, previousScale);
+    const end = time + Math.max(0.033, Math.abs(target - from) / maxSlew);
     delayTime.setValueAtTime(from, time);
     delayTime.linearRampToValueAtTime(target, end);
     Object.assign(effect, { from, target, start: time, end });

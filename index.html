@@ -44,6 +44,8 @@
   .player[data-sound="3"] { grid-area: sound3; }
   #path-select option:disabled { color: GrayText; }
   #morph-info { margin: 0; font-size: .875rem; }
+  .sample-rate { margin: 0; font-size: .875rem; }
+  .sample-rate output { font-variant-numeric: tabular-nums; white-space: nowrap; }
   .player-meta { display: flex; justify-content: center; align-items: baseline; gap: .35rem; width: 100%; }
   .player-meta .player-name { flex: none; }
   .player-actions { justify-content: center; }
@@ -85,7 +87,7 @@
     .path-controls { width: min(100%, 26rem); grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
     .path-controls { gap: .4rem .65rem; }
     .path-controls h1 { font-size: 1rem; align-self: center; }
-    .path-controls fieldset, #mixer-error, .mode-control, #morph-info { grid-column: 1 / -1; }
+    .path-controls fieldset, #mixer-error, .mode-control, #morph-info, .sample-rate { grid-column: 1 / -1; }
     .path-controls fieldset { grid-row: 3; display: flex; flex-wrap: wrap; gap: .25rem .55rem; padding: .3rem .45rem .45rem; font-size: .875rem; }
     .path-controls .trace { grid-row: 2; }
     .path-controls .speed { grid-row: 2; align-self: end; }
@@ -132,6 +134,7 @@
       </select>
     </label>
     <p id="morph-info" hidden>Each edge morphs between two sounds, with full cross-synthesis halfway along. Move inside to blend the three pairs.</p>
+    <p class="sample-rate"><span id="audio-sample-rate-label">Audio sample rate</span> <output id="audio-sample-rate" aria-labelledby="audio-sample-rate-label">—</output></p>
     <p id="mixer-error" class="error" role="status"></p>
   </section>
   <section class="mixer" aria-label="Sound mixer">
@@ -665,6 +668,7 @@ function stopSignalsmith(stretch, time) {
   const dot = document.getElementById('mix-dot');
   const mixButton = document.getElementById('start-mix');
   const mixerError = document.getElementById('mixer-error');
+  const sampleRateReadout = document.getElementById('audio-sample-rate');
   const modeControl = document.getElementById('mix-mode');
   const morphInfo = document.getElementById('morph-info');
   const morphPairs = [[0, 1], [1, 2], [2, 0]];
@@ -997,6 +1001,7 @@ function stopSignalsmith(stretch, time) {
     const AudioContext = window.AudioContext || window.webkitAudioContext;
     if (!AudioContext || !window.AudioWorkletNode) throw new Error('AudioWorklet is unavailable.');
     context = new AudioContext();
+    sampleRateReadout.value = (context.sampleRate / 1000).toLocaleString(undefined, { maximumFractionDigits: 3 }) + ' kHz';
     players.forEach(player => player.updateFftReadouts());
   }
 

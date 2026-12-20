@@ -280,12 +280,12 @@
       <div class="doppler-controls">
         <label><input class="doppler-enabled" type="checkbox"> Enable</label>
         <label class="rate-control">
-          <span class="speed-label"><span>Min delay</span><output>20 ms</output></span>
-          <input class="doppler-min" type="range" min="0" max="320" step="1" value="20">
+          <span class="speed-label"><span>Min delay</span><output>0 ms</output></span>
+          <input class="doppler-min" type="range" min="0" max="100" step="1" value="0">
         </label>
         <label class="rate-control">
-          <span class="speed-label"><span>Max delay</span><output>320 ms</output></span>
-          <input class="doppler-max" type="range" min="20" max="1000" step="1" value="320">
+          <span class="speed-label"><span>Max delay</span><output>100 ms</output></span>
+          <input class="doppler-max" type="range" min="0" max="1000" step="1" value="100">
         </label>
         <label class="rate-control">
           <span class="speed-label"><span>Wet mix</span><output>100%</output></span>
@@ -814,6 +814,7 @@ function stopSignalsmith(stretch, time) {
   const morphSettings = document.getElementById('morph-settings');
   const morphAdjustments = morphSettings.querySelectorAll('.morph-parameter-control input');
   const morphPairs = [[0, 1], [1, 2], [2, 0]];
+  const dopplerPitchScale = 0.5;
   let context;
   const players = [1, 2, 3].map(createPlayer);
   let output;
@@ -1058,14 +1059,27 @@ function stopSignalsmith(stretch, time) {
     const settings = player.dopplerSettings;
     const wetAmount = settings.enabled ? settings.wet : 0;
     const seconds = dopplerDelayAt(settings, weight);
+    const movingSeconds = seconds * dopplerPitchScale;
+    const offsetSeconds = seconds - movingSeconds;
     dry.gain.value = 1 - wetAmount;
     wet.gain.value = wetAmount;
-    delay.delayTime.value = seconds;
+    delay.delayTime.value = movingSeconds;
     player.bus.connect(dry).connect(mix);
-    player.bus.connect(delay).connect(wet).connect(mix);
+    // Only the moving delay bends pitch. Crossfade the remaining delay between fixed taps.
+    const taps = [1, 0].map(level => {
+      const fixed = context.createDelay(1);
+      const gain = context.createGain();
+      fixed.delayTime.value = offsetSeconds;
+      gain.gain.value = level;
+      player.bus.connect(fixed).connect(gain).connect(delay);
+      return { fixed, gain };
+    });
+    delay.connect(wet).connect(mix);
     player.doppler = {
-      dry, delay, wet, mix, wetAmount, enabled: settings.enabled,
-      from: seconds, target: seconds, start: 0, end: 0
+      dry, delay, wet, mix, taps, wetAmount, enabled: settings.enabled,
+      from: movingSeconds, target: movingSeconds, start: 0, end: 0,
+      tapIndex: 0, offsetFrom: offsetSeconds, offsetTarget: offsetSeconds,
+      offsetGoal: offsetSeconds, offsetEnd: 0, offsetTimer: null
     };
     return mix;
   }
@@ -1073,8 +1087,44 @@ function stopSignalsmith(stretch, time) {
   function releaseDoppler(player) {
     const effect = player.doppler;
     if (!effect) return;
+    clearTimeout(effect.offsetTimer);
     effect.mix.disconnect();
     player.doppler = null;
+  }
+
+  function setDopplerOffset(effect, seconds, time) {
+    clearTimeout(effect.offsetTimer);
+    effect.offsetTimer = null;
+    effect.taps.forEach(({ fixed, gain }, index) => {
+      gain.gain.cancelScheduledValues(time);
+      gain.gain.setValueAtTime(index === 0 ? 1 : 0, time);
+      fixed.delayTime.setValueAtTime(seconds, time);
+    });
+    Object.assign(effect, { tapIndex: 0, offsetFrom: seconds, offsetTarget: seconds, offsetGoal: seconds, offsetEnd: time });
+  }
+
+  function crossfadeDopplerOffset(effect, time) {
+    effect.offsetTimer = null;
+    if (effect.offsetGoal === effect.offsetTarget) return;
+    if (context.state !== 'running') {
+      setDopplerOffset(effect, effect.offsetGoal, time);
+      return;
+    }
+    if (time < effect.offsetEnd) {
+      effect.offsetTimer = setTimeout(() => crossfadeDopplerOffset(effect, context.currentTime),
+        Math.ceil((effect.offsetEnd - time) * 1000));
+      return;
+    }
+    const next = 1 - effect.tapIndex;
+    const outgoing = effect.taps[effect.tapIndex].gain.gain;
+    const incoming = effect.taps[next];
+    const end = time + 0.03;
+    incoming.fixed.delayTime.setValueAtTime(effect.offsetGoal, time);
+    outgoing.setValueAtTime(1, time);
+    outgoing.linearRampToValueAtTime(0, end);
+    incoming.gain.gain.setValueAtTime(0, time);
+    incoming.gain.gain.linearRampToValueAtTime(1, end);
+    Object.assign(effect, { tapIndex: next, offsetFrom: effect.offsetTarget, offsetTarget: effect.offsetGoal, offsetEnd: end });
   }
 
   function updateDoppler(player, weight, time) {
@@ -1087,24 +1137,32 @@ function stopSignalsmith(stretch, time) {
       effect.wetAmount = wetAmount;
     }
     if (!settings.enabled) {
+      clearTimeout(effect.offsetTimer);
+      effect.offsetTimer = null;
       effect.enabled = false;
       return;
     }
 
-    const target = dopplerDelayAt(settings, weight);
-    if (effect.enabled && effect.target === target) return;
+    const seconds = dopplerDelayAt(settings, weight);
+    const target = seconds * dopplerPitchScale;
+    const offset = seconds - target;
     const delayTime = effect.delay.delayTime;
-    delayTime.cancelScheduledValues(time);
-    if (!effect.enabled) {
+    if (!effect.enabled || context.state !== 'running') {
+      delayTime.cancelScheduledValues(time);
       delayTime.setValueAtTime(target, time);
+      setDopplerOffset(effect, offset, time);
       Object.assign(effect, { enabled: true, from: target, target, start: time, end: time });
       return;
     }
 
+    effect.offsetGoal = offset;
+    if (effect.offsetTimer === null) crossfadeDopplerOffset(effect, time);
+    if (effect.target === target) return;
+    delayTime.cancelScheduledValues(time);
     const from = time >= effect.end ? effect.target
       : effect.from + (effect.target - effect.from) * (time - effect.start) / (effect.end - effect.start);
     // Keep an abrupt jump of the dot from making the delay's read position stop or reverse.
-    const end = time + Math.max(0.033, Math.abs(target - from) / 0.5);
+    const end = time + Math.max(0.033, Math.abs(target - from) / (0.5 * dopplerPitchScale));
     delayTime.setValueAtTime(from, time);
     delayTime.linearRampToValueAtTime(target, end);
     Object.assign(effect, { from, target, start: time, end });
@@ -1321,7 +1379,9 @@ function stopSignalsmith(stretch, time) {
     // Allow the longest active delay and the spectral processor's final window to reach the output.
     const tailSeconds = Math.max(0, ...players.map(player =>
       player.doppler?.wetAmount
-        ? Math.max(player.dopplerSettings.maxSeconds, player.doppler.from, player.doppler.target)
+        ? Math.max(player.dopplerSettings.maxSeconds,
+          Math.max(player.doppler.from, player.doppler.target)
+          + Math.max(player.doppler.offsetFrom, player.doppler.offsetTarget))
         : 0));
     mediaPauseTimer = setTimeout(() => {
       if (!players.some(isActive)) mediaOutput?.pause();

@@ -42,7 +42,6 @@
   .player[data-sound="1"] { grid-area: sound1; }
   .player[data-sound="2"] { grid-area: sound2; }
   .player[data-sound="3"] { grid-area: sound3; }
-  #path-select option:disabled { color: GrayText; }
   #morph-info { margin: 0; font-size: .875rem; }
   .sample-rate { margin: 0; font-size: .875rem; }
   .sample-rate output { font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -1141,9 +1140,6 @@ function stopSignalsmith(stretch, time) {
     document.getElementById('automata-heading').textContent = morphMode
       ? 'Automata spectral morph' : 'Automata gain mixing';
     morphInfo.hidden = !morphMode;
-    for (const option of selector.options) {
-      option.disabled = morphMode && option.value !== 'triangle';
-    }
     const selected = morphMode ? 'triangle' : gainPath;
     if (selector.value !== selected || path !== paths[selected]) {
       selector.value = selected;

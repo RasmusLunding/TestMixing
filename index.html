@@ -22,7 +22,7 @@
   }
   @media (min-width: 651px) {
     .mix-board:has(.fft-settings:not([hidden])) {
-      width: min(100%, max(25rem, calc((100svh - 33.25rem) * 2.118)));
+      width: min(100%, max(25rem, calc((100svh - 35.75rem) * 2.118)));
     }
   }
   button, select { font: inherit; color: inherit; background: #591745; border: 1px solid #d59abd; border-radius: .4rem; padding: .5rem .7rem; min-height: 2.75rem; cursor: pointer; }
@@ -67,6 +67,8 @@
   .fft-settings { display: grid; width: min(100%, 14rem); gap: .15rem; }
   .fft-settings[hidden] { display: none; }
   .fft-settings .pitch-shift { width: 100%; }
+  .fft-settings .window-control { grid-template-columns: auto minmax(0, 1fr); }
+  .window-control input { grid-column: 1 / -1; grid-row: 2; }
   .pitch select { min-height: 1.65rem; padding: 0 .25rem; max-width: 100%; }
   .file-name { font-size: .8rem; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .file-name:empty, .error:empty, #fullscreen[hidden] { display: none; }
@@ -180,7 +182,7 @@
       <input class="pitch-offset" type="range" min="-48" max="48" step="0.1" value="0" disabled>
     </label>
     <div class="fft-settings" hidden>
-      <label class="pitch-shift"><span>Window</span>
+      <label class="pitch-shift window-control"><span>Window</span>
         <input class="fft-window" type="range" min="50" max="180" step="1" value="120">
         <output>120 ms</output>
       </label>
@@ -666,8 +668,8 @@ function stopSignalsmith(stretch, time) {
   const modeControl = document.getElementById('mix-mode');
   const morphInfo = document.getElementById('morph-info');
   const morphPairs = [[0, 1], [1, 2], [2, 0]];
-  const players = [1, 2, 3].map(createPlayer);
   let context;
+  const players = [1, 2, 3].map(createPlayer);
   let output;
   let mediaOutput;
   let mediaDestination;
@@ -734,12 +736,16 @@ function stopSignalsmith(stretch, time) {
     function updateFftReadouts() {
       const blockMs = Number(fftWindow.value);
       const overlap = Number(fftOverlap.value);
-      fftWindow.nextElementSibling.value = blockMs + ' ms';
-      fftWindow.setAttribute('aria-valuetext', blockMs + ' milliseconds');
+      const samples = context && Math.round(blockMs / 1000 * context.sampleRate);
+      fftWindow.nextElementSibling.value = samples
+        ? samples.toLocaleString() + ' samples / ' + blockMs + ' ms'
+        : blockMs + ' ms';
+      fftWindow.setAttribute('aria-valuetext', (samples ? samples + ' samples, ' : '') + blockMs + ' milliseconds');
       fftOverlap.nextElementSibling.value = overlap.toFixed(1) + '×';
       fftOverlap.setAttribute('aria-valuetext', overlap.toFixed(1) + ' times');
       return { blockMs, overlap };
     }
+    player.updateFftReadouts = updateFftReadouts;
     player.fftSettings = updateFftReadouts();
     for (const control of [fftWindow, fftOverlap]) {
       control.addEventListener('input', updateFftReadouts);
@@ -767,6 +773,13 @@ function stopSignalsmith(stretch, time) {
     player.loop.addEventListener('change', () => sendSettings(player));
     player.pitch.addEventListener('change', () => {
       player.error.textContent = '';
+      if (player.pitch.value === 'signalsmith' && !context) {
+        try {
+          ensureAudioContext();
+        } catch {
+          player.error.textContent = 'Could not determine the audio sample rate.';
+        }
+      }
       sendSettings(player);
     });
     updateRate();
@@ -979,11 +992,17 @@ function stopSignalsmith(stretch, time) {
     });
   }
 
-  function ensureAudio() {
+  function ensureAudioContext() {
     if (context) return;
     const AudioContext = window.AudioContext || window.webkitAudioContext;
     if (!AudioContext || !window.AudioWorkletNode) throw new Error('AudioWorklet is unavailable.');
     context = new AudioContext();
+    players.forEach(player => player.updateFftReadouts());
+  }
+
+  function ensureAudio() {
+    if (output) return;
+    ensureAudioContext();
     output = context.createGain();
     if (navigator.vendor === 'Apple Computer, Inc.' && /Safari\//.test(navigator.userAgent)) {
       prepareSafariOutput();

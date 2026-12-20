@@ -39,9 +39,10 @@
   #automata-trace { fill: none; stroke: #efa7d6; stroke-width: 2.5; }
   .mix-dot { fill: #d7f9ab; stroke: #27192a; stroke-width: 3; }
   .player { display: grid; justify-items: center; gap: .2rem; min-width: 0; width: min(100%, 15rem); padding-inline: .2rem; text-align: center; }
-  .player[data-sound="1"] { grid-area: sound1; }
-  .player[data-sound="2"] { grid-area: sound2; }
-  .player[data-sound="3"] { grid-area: sound3; }
+  .player-slot { display: grid; justify-items: center; align-items: start; gap: .3rem; width: min(100%, 15rem); min-width: 0; }
+  .player-slot[data-sound="1"] { grid-area: sound1; }
+  .player-slot[data-sound="2"] { grid-area: sound2; }
+  .player-slot[data-sound="3"] { grid-area: sound3; }
   #morph-info { margin: 0; font-size: .875rem; }
   .morph-settings { display: grid; gap: .45rem; }
   .morph-settings[hidden] { display: none; }
@@ -93,8 +94,7 @@
   .fft-settings .pitch-shift { width: 100%; }
   .fft-settings .window-control { grid-template-columns: auto minmax(0, 1fr); }
   .window-control input { grid-column: 1 / -1; grid-row: 2; }
-  .doppler-panel { min-width: 0; font-size: .875rem; }
-  #doppler-players { display: grid; gap: .3rem; }
+  .doppler { width: min(100%, 14rem); min-width: 0; font-size: .875rem; }
   .doppler-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .15rem .4rem; }
   .doppler .doppler-settings-toggle { min-height: 1.65rem; padding: 0 .3rem; }
   .doppler-controls { display: grid; gap: .3rem; padding-block: .2rem; }
@@ -111,6 +111,23 @@
   fieldset label { display: flex; align-items: center; gap: .45rem; }
   .speed-label { display: flex; justify-content: space-between; gap: .5rem; }
   .speed input { width: 100%; margin-inline: 0; }
+  @media (min-width: 900px) {
+    .mix-board {
+      --doppler-width: clamp(7.5rem, 10vw, 9rem);
+      --doppler-gap: .5rem;
+      width: min(100%, max(39rem, calc((100svh - 28.25rem) * 2.118)));
+    }
+    .mix-board:has(.fft-settings:not([hidden])) {
+      width: min(100%, max(39rem, calc((100svh - 35.75rem) * 2.118)));
+    }
+    .player-slot {
+      width: min(100%, calc(15rem + var(--doppler-width) + var(--doppler-gap)));
+      grid-template-columns: minmax(0, 1fr) var(--doppler-width);
+      gap: var(--doppler-gap);
+    }
+    /* Each player moves left by half the width reserved for its effect controls. */
+    .stage { transform: translateX(calc((var(--doppler-width) + var(--doppler-gap)) / -2)); }
+  }
   @media (max-width: 650px) {
     main { grid-template-columns: minmax(0, 1fr); gap: .75rem; }
     .path-controls { width: min(100%, 26rem); grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
@@ -163,10 +180,6 @@
       </select>
     </label>
     <p id="morph-info" hidden>Each edge morphs between two sounds, with full cross-synthesis halfway along by default. Move inside to blend the three pairs.</p>
-    <fieldset class="doppler-panel">
-      <legend>Doppler delay</legend>
-      <div id="doppler-players"></div>
-    </fieldset>
     <div id="morph-settings" class="morph-settings" hidden>
       <p id="morph-parameters-heading">Morph parameters</p>
       <ul class="morph-parameters" aria-labelledby="morph-parameters-heading">
@@ -288,7 +301,7 @@
 <template id="doppler-template">
     <div class="doppler" role="group">
       <div class="doppler-actions">
-        <label class="loop"><input class="doppler-enabled" type="checkbox"> <span class="doppler-player-name"></span></label>
+        <label class="loop"><input class="doppler-enabled" type="checkbox"> Doppler delay</label>
         <button class="doppler-settings-toggle" type="button" aria-expanded="false">Settings</button>
       </div>
       <div class="doppler-controls" hidden>
@@ -875,7 +888,7 @@ function stopSignalsmith(stretch, time) {
     player.rate.setAttribute('aria-label', 'Tape speed mode ' + name);
     player.pitch.setAttribute('aria-label', 'Pitch/Stretch mode ' + name);
     player.pitchOffset.setAttribute('aria-label', 'Signalsmith Pitch ' + name);
-    bindDopplerControls(player, number - 1);
+    const dopplerControls = createDopplerControls(player, number - 1);
     const pitchValue = card.querySelector('.pitch-offset-value');
     function updatePitchOffset() {
       const semitones = Number(player.pitchOffset.value);
@@ -1024,17 +1037,20 @@ function stopSignalsmith(stretch, time) {
       if (isActive(player)) stop(player);
       else start([player]);
     });
+    const slot = document.createElement('div');
+    slot.className = 'player-slot';
+    slot.dataset.sound = number;
+    slot.append(card, dopplerControls);
     const board = document.getElementById('mix-board');
-    if (number === 1) board.prepend(card);
-    else board.append(card);
+    if (number === 1) board.prepend(slot);
+    else board.append(slot);
     return player;
   }
 
-  function bindDopplerControls(player, index) {
+  function createDopplerControls(player, index) {
     const template = document.getElementById('doppler-template');
     const controls = template.content.firstElementChild.cloneNode(true);
-    controls.setAttribute('aria-label', player.name);
-    controls.querySelector('.doppler-player-name').textContent = player.name;
+    controls.setAttribute('aria-label', 'Doppler delay ' + player.name);
     const enabled = controls.querySelector('.doppler-enabled');
     const settingsButton = controls.querySelector('.doppler-settings-toggle');
     const panel = controls.querySelector('.doppler-controls');
@@ -1076,7 +1092,7 @@ function stopSignalsmith(stretch, time) {
     enabled.addEventListener('change', updateControls);
     for (const control of [min, max, pitch, wet]) control.addEventListener('input', updateControls);
     updateControls();
-    document.getElementById('doppler-players').append(controls);
+    return controls;
   }
 
   function dopplerDelayAt({ minSeconds, maxSeconds }, weight) {

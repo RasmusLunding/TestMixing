@@ -12,7 +12,7 @@
   .mixer { min-width: 0; display: grid; gap: .45rem; justify-items: center; }
   .mix-board {
     /* At 57.4% width, the SVG's lower vertices align with the centres of the two player columns. */
-    width: min(100%, max(25rem, calc((100svh - 22.75rem) * 2.118)));
+    width: min(100%, max(25rem, calc((100svh - 25.75rem) * 2.118)));
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     grid-template-areas: "sound1 sound1" "triangle triangle" "sound2 sound3";
@@ -51,6 +51,13 @@
   .rate-control input { width: 100%; margin: 0; }
   .rate-control output { font-variant-numeric: tabular-nums; }
   .pitch { font-size: .875rem; flex-wrap: wrap; justify-content: center; }
+  .pitch-shift {
+    display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center;
+    width: min(100%, 14rem); gap: .35rem; font-size: .875rem;
+  }
+  .pitch-shift input { width: 100%; margin: 0; }
+  .pitch-shift output { min-width: 3.6em; text-align: right; font-variant-numeric: tabular-nums; }
+  .pitch-shift:has(input:disabled) { opacity: .6; }
   .pitch select { min-height: 1.65rem; padding: 0 .25rem; max-width: 100%; }
   .file-name { font-size: .8rem; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .file-name:empty, .error:empty, #fullscreen[hidden] { display: none; }
@@ -158,6 +165,10 @@
         <option value="signalsmith">Signalsmith</option>
         <option value="off">Off</option>
       </select>
+    </label>
+    <label class="pitch-shift"><span>Pitch</span>
+      <input class="pitch-offset" type="range" min="-48" max="48" step="0.1" value="0" disabled>
+      <output class="pitch-offset-value">0.0 st</output>
     </label>
     <p class="error" role="status"></p>
   </section>
@@ -602,7 +613,7 @@ function advanceTransport(transport, now, duration) {
   return Math.max(0, Math.min(duration, position));
 }
 
-function scheduleSignalsmith(stretch, transport, duration) {
+function scheduleSignalsmith(stretch, transport, duration, semitones = 0) {
   const { time, position, rate, loop } = transport;
   const reverse = rate < 0;
   const start = reverse ? stretch.reverse : stretch.forward;
@@ -612,6 +623,7 @@ function scheduleSignalsmith(stretch, transport, duration) {
     output: time,
     outputTime: time,
     rate: Math.abs(rate),
+    semitones,
     loopStart: start,
     loopEnd: loop ? start + duration : start
   });
@@ -660,7 +672,8 @@ function stopSignalsmith(stretch, time) {
       error: card.querySelector('.error'),
       loop: card.querySelector('.loop input'),
       rate: card.querySelector('.rate'),
-      pitch: card.querySelector('.preserve-pitch')
+      pitch: card.querySelector('.preserve-pitch'),
+      pitchOffset: card.querySelector('.pitch-offset')
     };
     card.setAttribute('aria-label', name);
     card.dataset.sound = number;
@@ -673,6 +686,21 @@ function stopSignalsmith(stretch, time) {
     player.loop.setAttribute('aria-label', 'Loop ' + name);
     player.rate.setAttribute('aria-label', 'Speed ' + name);
     player.pitch.setAttribute('aria-label', 'Preserve pitch ' + name);
+    player.pitchOffset.setAttribute('aria-label', 'Pitch shift ' + name);
+    const pitchValue = card.querySelector('.pitch-offset-value');
+    function updatePitchOffset() {
+      const semitones = Number(player.pitchOffset.value);
+      const value = (semitones > 0 ? '+' : '') + semitones.toFixed(1);
+      pitchValue.value = value + ' st';
+      player.pitchOffset.setAttribute('aria-valuetext', value + ' semitones');
+      syncStretch(player);
+    }
+    player.pitchOffset.addEventListener('input', updatePitchOffset);
+    player.pitchOffset.addEventListener('dblclick', () => {
+      player.pitchOffset.value = 0;
+      updatePitchOffset();
+    });
+    updatePitchOffset();
     const rateValue = card.querySelector('.rate-value');
     function updateRate() {
       const rate = speedAt(Number(player.rate.value));
@@ -795,6 +823,7 @@ function stopSignalsmith(stretch, time) {
   }
 
   function sendSettings(player) {
+    player.pitchOffset.disabled = player.pitch.value !== 'signalsmith';
     const rate = speedAt(Number(player.rate.value));
     if (player.active && player.transport) {
       const now = context.currentTime;
@@ -859,7 +888,7 @@ function stopSignalsmith(stretch, time) {
       const transport = player.transport;
       const time = context.currentTime;
       const position = advanceTransport(transport, time, duration);
-      scheduleSignalsmith(player.stretch, { ...transport, position, time }, duration);
+      scheduleSignalsmith(player.stretch, { ...transport, position, time }, duration, Number(player.pitchOffset.value));
       routeStretch(player, true);
       return;
     }

@@ -20,6 +20,11 @@
     align-items: start;
     row-gap: .2rem;
   }
+  @media (min-width: 651px) {
+    .mix-board:has(.fft-settings:not([hidden])) {
+      width: min(100%, max(25rem, calc((100svh - 30.75rem) * 2.118)));
+    }
+  }
   button, select { font: inherit; color: inherit; background: #591745; border: 1px solid #d59abd; border-radius: .4rem; padding: .5rem .7rem; min-height: 2.75rem; cursor: pointer; }
   button:hover:not(:disabled), select:hover { background: #74235b; }
   button:disabled { opacity: .48; cursor: default; }
@@ -58,6 +63,9 @@
   .pitch-shift input { width: 100%; margin: 0; }
   .pitch-shift output { min-width: 3.6em; text-align: right; font-variant-numeric: tabular-nums; }
   .pitch-shift:has(input:disabled) { opacity: .6; }
+  .fft-settings { display: grid; width: min(100%, 14rem); gap: .15rem; }
+  .fft-settings[hidden] { display: none; }
+  .fft-settings .pitch-shift { width: 100%; }
   .pitch select { min-height: 1.65rem; padding: 0 .25rem; max-width: 100%; }
   .file-name { font-size: .8rem; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .file-name:empty, .error:empty, #fullscreen[hidden] { display: none; }
@@ -161,15 +169,25 @@
     </label>
     <label class="loop pitch"><span>Preserve pitch</span>
       <select class="preserve-pitch">
-        <option value="original">Original</option>
-        <option value="signalsmith">Signalsmith</option>
         <option value="off">Off</option>
+        <option value="original">Samplebased</option>
+        <option value="signalsmith">Signalsmith FFT</option>
       </select>
     </label>
     <label class="pitch-shift"><span>Pitch</span>
       <input class="pitch-offset" type="range" min="-48" max="48" step="0.1" value="0" disabled>
       <output class="pitch-offset-value">0.0 st</output>
     </label>
+    <div class="fft-settings" hidden>
+      <label class="pitch-shift"><span>Window</span>
+        <input class="fft-window" type="range" min="50" max="180" step="1" value="120">
+        <output>120 ms</output>
+      </label>
+      <label class="pitch-shift"><span>Overlap</span>
+        <input class="fft-overlap" type="range" min="2" max="8" step="0.1" value="4">
+        <output>4.0×</output>
+      </label>
+    </div>
     <p class="error" role="status"></p>
   </section>
 </template>
@@ -573,7 +591,8 @@ let signalsmithModule;
 function makeStretchBuffers(buffer) {
   // Signalsmith reads forward. Store separate forward and reversed regions,
   // with silence between them so the analysis window never sees the other region.
-  const pad = Math.ceil(buffer.sampleRate * 0.16);
+  // Allow for a 180 ms window plus a 90 ms hop at the minimum overlap.
+  const pad = Math.ceil(buffer.sampleRate * 0.27);
   const span = buffer.length + pad * 2;
   const channels = Array.from({ length: buffer.numberOfChannels }, (_, index) => {
     const source = buffer.getChannelData(index);
@@ -585,7 +604,11 @@ function makeStretchBuffers(buffer) {
   return { channels, forward: pad / buffer.sampleRate, reverse: (span + pad) / buffer.sampleRate };
 }
 
-async function makeSignalsmithNode(context, buffer) {
+function configureSignalsmith(node, { blockMs, overlap }) {
+  return node.configure({ blockMs, intervalMs: blockMs / overlap, splitComputation: true });
+}
+
+async function makeSignalsmithNode(context, buffer, settings) {
   signalsmithModule ??= import(signalsmithUrl).catch(error => {
     signalsmithModule = undefined;
     throw error;
@@ -598,7 +621,7 @@ async function makeSignalsmithNode(context, buffer) {
   });
   try {
     const { channels, forward, reverse } = makeStretchBuffers(buffer);
-    await node.configure({ blockMs: 120, intervalMs: 30, splitComputation: true });
+    await configureSignalsmith(node, settings);
     await node.addBuffers(channels, channels.map(channel => channel.buffer));
     return { node, forward, reverse };
   } catch (error) {
@@ -673,7 +696,8 @@ function stopSignalsmith(stretch, time) {
       loop: card.querySelector('.loop input'),
       rate: card.querySelector('.rate'),
       pitch: card.querySelector('.preserve-pitch'),
-      pitchOffset: card.querySelector('.pitch-offset')
+      pitchOffset: card.querySelector('.pitch-offset'),
+      fftControls: card.querySelector('.fft-settings')
     };
     card.setAttribute('aria-label', name);
     card.dataset.sound = number;
@@ -701,6 +725,30 @@ function stopSignalsmith(stretch, time) {
       updatePitchOffset();
     });
     updatePitchOffset();
+    const fftWindow = card.querySelector('.fft-window');
+    const fftOverlap = card.querySelector('.fft-overlap');
+    fftWindow.setAttribute('aria-label', 'FFT window ' + name);
+    fftOverlap.setAttribute('aria-label', 'FFT overlap ' + name);
+    function updateFftReadouts() {
+      const blockMs = Number(fftWindow.value);
+      const overlap = Number(fftOverlap.value);
+      fftWindow.nextElementSibling.value = blockMs + ' ms';
+      fftWindow.setAttribute('aria-valuetext', blockMs + ' milliseconds');
+      fftOverlap.nextElementSibling.value = overlap.toFixed(1) + '×';
+      fftOverlap.setAttribute('aria-valuetext', overlap.toFixed(1) + ' times');
+      return { blockMs, overlap };
+    }
+    player.fftSettings = updateFftReadouts();
+    for (const control of [fftWindow, fftOverlap]) {
+      control.addEventListener('input', updateFftReadouts);
+      control.addEventListener('change', () => {
+        player.fftSettings = updateFftReadouts();
+        if (player.stretch) {
+          configureSignalsmith(player.stretch.node, player.fftSettings);
+          syncStretch(player);
+        }
+      });
+    }
     const rateValue = card.querySelector('.rate-value');
     function updateRate() {
       const rate = speedAt(Number(player.rate.value));
@@ -823,7 +871,9 @@ function stopSignalsmith(stretch, time) {
   }
 
   function sendSettings(player) {
-    player.pitchOffset.disabled = player.pitch.value !== 'signalsmith';
+    const useSignalsmith = player.pitch.value === 'signalsmith';
+    player.pitchOffset.disabled = !useSignalsmith;
+    player.fftControls.hidden = !useSignalsmith;
     const rate = speedAt(Number(player.rate.value));
     if (player.active && player.transport) {
       const now = context.currentTime;
@@ -895,8 +945,9 @@ function stopSignalsmith(stretch, time) {
 
     if (player.stretchPending) return;
     const buffer = player.buffer;
+    const settings = player.fftSettings;
     player.error.textContent = 'Loading Signalsmith…';
-    player.stretchPending = makeSignalsmithNode(context, buffer).then(stretch => {
+    player.stretchPending = makeSignalsmithNode(context, buffer, settings).then(stretch => {
       if (player.buffer !== buffer) {
         stretch.node.port.close();
         return;
@@ -908,15 +959,18 @@ function stopSignalsmith(stretch, time) {
         routeStretch(player, false);
         releaseStretch(player);
         player.pitch.value = 'original';
-        player.error.textContent = 'Signalsmith stopped. Using Original.';
+        player.error.textContent = 'Signalsmith FFT stopped. Using Samplebased.';
         sendSettings(player);
       });
+      if (player.fftSettings !== settings) {
+        configureSignalsmith(stretch.node, player.fftSettings);
+      }
       player.error.textContent = '';
       syncStretch(player);
     }).catch(() => {
       if (player.buffer !== buffer || player.pitch.value !== 'signalsmith') return;
       player.pitch.value = 'original';
-      player.error.textContent = 'Signalsmith could not load. Using Original.';
+      player.error.textContent = 'Signalsmith FFT could not load. Using Samplebased.';
       sendSettings(player);
     }).finally(() => {
       if (player.buffer === buffer) player.stretchPending = null;

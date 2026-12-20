@@ -173,7 +173,7 @@
       <span class="speed-label"><span>Speed</span><output class="rate-value">1.0×</output></span>
       <input class="rate" type="range" min="-101" max="101" step="1" value="51">
     </label>
-    <label class="loop pitch"><span>Preserve pitch</span>
+    <label class="loop pitch"><span>Pitch/Stretch mode</span>
       <select class="preserve-pitch">
         <option value="off">Off</option>
         <option value="original">Samplebased</option>
@@ -716,7 +716,7 @@ function stopSignalsmith(stretch, time) {
     load.addEventListener('click', () => player.file.click());
     player.loop.setAttribute('aria-label', 'Loop ' + name);
     player.rate.setAttribute('aria-label', 'Speed ' + name);
-    player.pitch.setAttribute('aria-label', 'Preserve pitch ' + name);
+    player.pitch.setAttribute('aria-label', 'Pitch/Stretch mode ' + name);
     player.pitchOffset.setAttribute('aria-label', 'Signalsmith Pitch ' + name);
     const pitchValue = card.querySelector('.pitch-offset-value');
     function updatePitchOffset() {

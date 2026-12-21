@@ -134,7 +134,7 @@
   @container (min-width: 43rem) {
     .mix-actions, .mix-board { grid-area: 1 / 1; align-self: start; }
     /* Leave room for half of the top player slot and a gap. */
-    .mix-actions { max-width: calc(50% - 13.875rem); }
+    .mix-actions { max-width: calc(50% - 13.875rem); z-index: 1; }
   }
   @media (max-width: 650px) {
     main { grid-template-columns: minmax(0, 1fr); gap: .75rem; }

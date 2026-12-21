@@ -95,11 +95,12 @@
   .fft-settings .window-control { grid-template-columns: auto minmax(0, 1fr); }
   .window-control input { grid-column: 1 / -1; grid-row: 2; }
   .player-effects { display: grid; gap: .3rem; width: min(100%, 14rem); min-width: 0; font-size: .875rem; }
-  .doppler-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .15rem .4rem; }
-  .doppler .doppler-settings-toggle { min-height: 1.65rem; padding: 0 .3rem; }
-  .doppler-controls { display: grid; gap: .3rem; padding-block: .2rem; }
-  .doppler-controls[hidden] { display: none; }
-  .doppler-controls .rate-control { width: 100%; }
+  .effect-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .15rem .4rem; }
+  .player-effects .effect-settings-toggle { min-height: 1.65rem; padding: 0 .3rem; }
+  .effect-controls { display: grid; gap: .3rem; padding-block: .2rem; }
+  .effect-controls[hidden] { display: none; }
+  .effect-controls .rate-control { width: 100%; }
+  .effect-controls select { min-height: 1.75rem; padding: 0 .15rem; width: 100%; }
   .pitch select { min-height: 1.65rem; padding: 0 .25rem; max-width: 100%; }
   .file-name { font-size: .8rem; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .file-name:empty, .error:empty, #fullscreen[hidden] { display: none; }
@@ -304,13 +305,39 @@
 </template>
 <template id="player-effects-template">
   <div class="player-effects">
-    <label class="loop"><input class="reverb-enabled" type="checkbox"> Reverb</label>
-    <div class="doppler" role="group">
-      <div class="doppler-actions">
-        <label class="loop"><input class="doppler-enabled" type="checkbox"> Doppler delay</label>
-        <button class="doppler-settings-toggle" type="button" aria-expanded="false">Settings</button>
+    <div class="reverb" role="group">
+      <div class="effect-actions">
+        <label class="loop"><input class="reverb-enabled" type="checkbox"> Reverb</label>
+        <button class="reverb-settings-toggle effect-settings-toggle" type="button" aria-expanded="false">Settings</button>
       </div>
-      <div class="doppler-controls" hidden>
+      <div class="reverb-controls effect-controls" hidden>
+        <label class="rate-control"><span>Room</span>
+          <select class="reverb-room">
+            <option value="0.6">Short (0.6 s)</option>
+            <option value="1.2" selected>Medium (1.2 s)</option>
+            <option value="2.4">Long (2.4 s)</option>
+          </select>
+        </label>
+        <label class="rate-control">
+          <span class="speed-label"><span>Pre-delay</span><output>12 ms</output></span>
+          <input class="reverb-pre-delay" type="range" min="0" max="150" step="1" value="12">
+        </label>
+        <label class="rate-control">
+          <span class="speed-label"><span>Damping</span><output>0%</output></span>
+          <input class="reverb-damping" type="range" min="0" max="100" step="1" value="0">
+        </label>
+        <label class="rate-control">
+          <span class="speed-label"><span>Max wet</span><output>100%</output></span>
+          <input class="reverb-max-wet" type="range" min="0" max="100" step="1" value="100">
+        </label>
+      </div>
+    </div>
+    <div class="doppler" role="group">
+      <div class="effect-actions">
+        <label class="loop"><input class="doppler-enabled" type="checkbox"> Doppler delay</label>
+        <button class="doppler-settings-toggle effect-settings-toggle" type="button" aria-expanded="false">Settings</button>
+      </div>
+      <div class="doppler-controls effect-controls" hidden>
         <label class="rate-control">
           <span class="speed-label"><span>Min delay</span><output>0 ms</output></span>
           <input class="doppler-min" type="range" min="0" max="100" step="1" value="0">
@@ -849,8 +876,7 @@ function stopSignalsmith(stretch, time) {
   const morphSettings = document.getElementById('morph-settings');
   const morphAdjustments = morphSettings.querySelectorAll('.morph-parameter-control input');
   const morphPairs = [[0, 1], [1, 2], [2, 0]];
-  const reverbDuration = 1.2;
-  let roomImpulse;
+  const roomImpulses = new Map();
   let context;
   const players = [1, 2, 3].map(createPlayer);
   let output;
@@ -1084,11 +1110,7 @@ function stopSignalsmith(stretch, time) {
     const template = document.getElementById('player-effects-template');
     const controls = template.content.firstElementChild.cloneNode(true);
     controls.querySelector('.doppler').setAttribute('aria-label', 'Doppler delay ' + player.name);
-    player.reverbEnabled = controls.querySelector('.reverb-enabled');
-    player.reverbEnabled.setAttribute('aria-label', 'Enable reverb ' + player.name);
-    player.reverbEnabled.addEventListener('change', () => {
-      if (player.reverb) updateReverb(player, gains[index], context.currentTime);
-    });
+    bindReverbControls(player, controls, index);
     const enabled = controls.querySelector('.doppler-enabled');
     const settingsButton = controls.querySelector('.doppler-settings-toggle');
     const panel = controls.querySelector('.doppler-controls');
@@ -1133,24 +1155,67 @@ function stopSignalsmith(stretch, time) {
     return controls;
   }
 
-  function makeRoomImpulse() {
+  function bindReverbControls(player, controls, index) {
+    const group = controls.querySelector('.reverb');
+    group.setAttribute('aria-label', 'Reverb ' + player.name);
+    const enabled = group.querySelector('.reverb-enabled');
+    const button = group.querySelector('.reverb-settings-toggle');
+    const panel = group.querySelector('.reverb-controls');
+    panel.id = 'reverb-controls-' + (index + 1);
+    button.setAttribute('aria-controls', panel.id);
+    button.setAttribute('aria-label', 'Reverb settings ' + player.name);
+    button.addEventListener('click', () => {
+      const open = panel.hidden;
+      panel.hidden = !open;
+      button.setAttribute('aria-expanded', String(open));
+    });
+    const room = group.querySelector('.reverb-room');
+    const preDelay = group.querySelector('.reverb-pre-delay');
+    const damping = group.querySelector('.reverb-damping');
+    const maxWet = group.querySelector('.reverb-max-wet');
+    for (const [control, label] of [[enabled, 'Enable reverb'], [room, 'Reverb room'],
+      [preDelay, 'Reverb pre-delay'], [damping, 'Reverb damping'], [maxWet, 'Reverb max wet']]) {
+      control.setAttribute('aria-label', label + ' ' + player.name);
+    }
+
+    function updateControls() {
+      for (const [control, unit] of [[preDelay, ' ms'], [damping, '%'], [maxWet, '%']]) {
+        const display = control.value + unit;
+        control.parentElement.querySelector('output').value = display;
+        control.setAttribute('aria-valuetext', display);
+      }
+      player.reverbSettings = {
+        enabled: enabled.checked,
+        duration: Number(room.value),
+        preDelay: Number(preDelay.value) / 1000,
+        damping: Number(damping.value) / 100,
+        maxWet: Number(maxWet.value) / 100
+      };
+      if (player.reverb) updateReverb(player, gains[index], context.currentTime);
+    }
+
+    for (const control of [enabled, room]) control.addEventListener('change', updateControls);
+    for (const control of [preDelay, damping, maxWet]) control.addEventListener('input', updateControls);
+    updateControls();
+  }
+
+  function makeRoomImpulse(duration) {
     const rate = context.sampleRate;
-    const buffer = context.createBuffer(2, Math.ceil(rate * reverbDuration), rate);
-    const start = Math.round(rate * 0.012);
+    const buffer = context.createBuffer(2, Math.ceil(rate * duration), rate);
     const rise = rate * 0.018;
-    const decay = Math.exp(-7 / (buffer.length - start));
+    const decay = Math.exp(-7 / buffer.length);
     const smoothing = 1 - Math.exp(-2 * Math.PI * 3200 / rate);
     let seed = 1234567;
-    const reflections = [[.019, .031, .047], [.023, .036, .052]];
+    const reflections = [[.007, .019, .035], [.011, .024, .040]];
     for (let channel = 0; channel < 2; channel++) {
       const samples = buffer.getChannelData(channel);
       let envelope = 1;
       let filtered = 0;
-      for (let i = start; i < samples.length; i++) {
+      for (let i = 0; i < samples.length; i++) {
         seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
         const noise = seed / 0x80000000 - 1;
         filtered += smoothing * (noise - filtered);
-        samples[i] = filtered * envelope * Math.min(1, (i - start) / rise);
+        samples[i] = filtered * envelope * Math.min(1, i / rise);
         envelope *= decay;
       }
       reflections[channel].forEach((time, index) => {
@@ -1160,16 +1225,30 @@ function stopSignalsmith(stretch, time) {
     return buffer;
   }
 
+  function dampingFrequency(damping) {
+    const nyquist = context.sampleRate / 2;
+    return nyquist * (Math.min(500, nyquist) / nyquist) ** damping;
+  }
+
   function connectReverb(player, input, weight) {
+    const settings = player.reverbSettings;
     const dry = context.createGain();
     const wet = context.createGain();
     const mix = context.createGain();
+    const preDelay = context.createDelay(0.15);
+    const filter = context.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.Q.value = -3;
+    filter.frequency.value = dampingFrequency(settings.damping);
+    preDelay.delayTime.value = settings.preDelay;
     input.connect(dry).connect(mix);
-    wet.connect(mix);
-    const amount = player.reverbEnabled.checked ? 1 - weight : 0;
+    input.connect(preDelay);
+    filter.connect(wet).connect(mix);
+    const amount = settings.enabled ? (1 - weight) * settings.maxWet : 0;
     dry.gain.value = 1 - amount;
     wet.gain.value = amount;
-    player.reverb = { input, dry, wet, mix, amount, convolver: null, bypassTimer: null };
+    player.reverb = { dry, wet, mix, preDelay, filter, amount, currentRoom: null, rooms: new Set(),
+      preDelaySeconds: settings.preDelay, damping: settings.damping, bypassTimer: null };
     updateReverb(player, weight, context.currentTime);
     return mix;
   }
@@ -1178,33 +1257,62 @@ function stopSignalsmith(stretch, time) {
     const effect = player.reverb;
     if (!effect) return;
     clearTimeout(effect.bypassTimer);
+    for (const room of effect.rooms) disconnectRoom(effect, room);
     effect.mix.disconnect();
     player.reverb = null;
   }
 
+  function disconnectRoom(effect, room) {
+    clearTimeout(room.timer);
+    effect.preDelay.disconnect(room.node);
+    room.node.disconnect();
+    room.gain.disconnect();
+    effect.rooms.delete(room);
+  }
+
+  function selectReverbRoom(effect, duration, time) {
+    if (effect.currentRoom?.duration === duration) return;
+    if (!roomImpulses.has(duration)) roomImpulses.set(duration, makeRoomImpulse(duration));
+    const node = context.createConvolver();
+    const gain = context.createGain();
+    node.buffer = roomImpulses.get(duration);
+    const previous = effect.currentRoom;
+    gain.gain.value = previous ? 0 : 1;
+    effect.preDelay.connect(node).connect(gain).connect(effect.filter);
+    const room = { node, gain, duration, timer: null };
+    effect.rooms.add(room);
+    effect.currentRoom = room;
+    if (previous) {
+      previous.gain.gain.setTargetAtTime(0, time, 0.03);
+      gain.gain.setTargetAtTime(1, time, 0.03);
+      previous.timer = setTimeout(() => disconnectRoom(effect, previous), 180);
+    }
+  }
+
   function updateReverb(player, weight, time) {
     const effect = player.reverb;
-    const enabled = player.reverbEnabled.checked;
-    if (enabled) {
+    const settings = player.reverbSettings;
+    if (settings.preDelay !== effect.preDelaySeconds) {
+      effect.preDelay.delayTime.setTargetAtTime(settings.preDelay, time, 0.02);
+      effect.preDelaySeconds = settings.preDelay;
+    }
+    if (settings.damping !== effect.damping) {
+      effect.filter.frequency.setTargetAtTime(dampingFrequency(settings.damping), time, 0.02);
+      effect.damping = settings.damping;
+    }
+    if (settings.enabled) {
       clearTimeout(effect.bypassTimer);
       effect.bypassTimer = null;
-      if (!effect.convolver) {
-        const convolver = context.createConvolver();
-        roomImpulse ??= makeRoomImpulse();
-        convolver.buffer = roomImpulse;
-        effect.input.connect(convolver).connect(effect.wet);
-        effect.convolver = convolver;
-      }
-    } else if (effect.convolver && effect.bypassTimer === null) {
+      selectReverbRoom(effect, settings.duration, time);
+    } else if (effect.currentRoom && effect.bypassTimer === null) {
       effect.bypassTimer = setTimeout(() => {
-        effect.input.disconnect(effect.convolver);
-        effect.convolver.disconnect();
-        effect.convolver = null;
+        for (const room of effect.rooms) disconnectRoom(effect, room);
+        effect.currentRoom = null;
         effect.bypassTimer = null;
       }, 120);
     }
 
-    const amount = enabled ? 1 - weight : 0;
+    const amount = settings.enabled ? (1 - weight) * settings.maxWet : 0;
     if (amount === effect.amount) return;
     effect.dry.gain.setTargetAtTime(1 - amount, time, 0.02);
     effect.wet.gain.setTargetAtTime(amount, time, 0.02);
@@ -1636,7 +1744,11 @@ function stopSignalsmith(stretch, time) {
           + Math.max(player.doppler.offsetFrom, player.doppler.offsetTarget),
           ...(player.doppler.boost?.active ? player.doppler.boost.heads.map(head => Math.max(head.from, head.target)) : []))
         : 0;
-      return delay + (player.reverb?.convolver && player.reverbEnabled.checked ? reverbDuration : 0);
+      const reverb = player.reverb;
+      const roomTail = reverb?.currentRoom && player.reverbSettings.enabled
+        ? reverb.preDelaySeconds + Math.max(...Array.from(reverb.rooms, room => room.duration))
+        : 0;
+      return delay + roomTail;
     }));
     mediaPauseTimer = setTimeout(() => {
       if (!players.some(isActive)) mediaOutput?.pause();

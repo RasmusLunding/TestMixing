@@ -31,7 +31,7 @@
   button[aria-pressed="true"] { background: #d7f9ab; border-color: #d7f9ab; color: #27192a; }
   :focus-visible { outline: 2px solid #d7f9ab; outline-offset: 4px; }
   .mix-actions, .player-actions { display: flex; flex-wrap: wrap; gap: .45rem; }
-  .mix-actions { justify-content: center; }
+  .mix-actions { justify-self: end; justify-content: flex-end; }
   .stage { grid-area: triangle; width: 57.4%; }
   .mix-pad { display: block; width: 100%; touch-action: none; cursor: crosshair; }
   .plane { fill: #521143; stroke: #f0c4df; stroke-width: 2.5; }
@@ -69,8 +69,7 @@
   .morph-parameter-control output { font-variant-numeric: tabular-nums; }
   .sample-rate { margin: 0; font-size: .875rem; }
   .sample-rate output { font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .player-meta { display: flex; justify-content: center; align-items: baseline; gap: .35rem; width: 100%; }
-  .player-meta .player-name { flex: none; }
+  .player-meta { display: grid; grid-template-columns: minmax(0, 1fr); gap: .1rem; width: 100%; }
   .player-actions { justify-content: center; }
   .player-name { font-weight: 650; }
   .player button { min-height: 2.25rem; padding: .3rem .6rem; }
@@ -133,6 +132,7 @@
   }
   @media (max-width: 650px) {
     main { grid-template-columns: minmax(0, 1fr); gap: .75rem; }
+    .mix-actions { justify-self: center; justify-content: center; }
     .path-controls { width: min(100%, 26rem); grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
     .path-controls { gap: .4rem .65rem; }
     .path-controls h1 { font-size: 1rem; align-self: center; }

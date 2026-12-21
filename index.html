@@ -12,7 +12,7 @@
   .mixer { min-width: 0; display: grid; gap: .45rem; justify-items: center; }
   .mix-board {
     /* At 57.4% width, the SVG's lower vertices align with the centres of the two player columns. */
-    width: min(100%, max(25rem, calc((100svh - 28.25rem) * 2.118)));
+    width: min(100%, max(25rem, calc((100svh - 30.75rem) * 2.118)));
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     grid-template-areas: "sound1 sound1" "triangle triangle" "sound2 sound3";
@@ -22,7 +22,7 @@
   }
   @media (min-width: 651px) {
     .mix-board:has(.fft-settings:not([hidden])) {
-      width: min(100%, max(25rem, calc((100svh - 35.75rem) * 2.118)));
+      width: min(100%, max(25rem, calc((100svh - 38.25rem) * 2.118)));
     }
   }
   button, select { font: inherit; color: inherit; background: #591745; border: 1px solid #d59abd; border-radius: .4rem; padding: .5rem .7rem; min-height: 2.75rem; cursor: pointer; }
@@ -115,10 +115,10 @@
     .mix-board {
       --doppler-width: clamp(7.5rem, 10vw, 9rem);
       --doppler-gap: .5rem;
-      width: min(100%, max(39rem, calc((100svh - 28.25rem) * 2.118)));
+      width: min(100%, max(39rem, calc((100svh - 30.75rem) * 2.118)));
     }
     .mix-board:has(.fft-settings:not([hidden])) {
-      width: min(100%, max(39rem, calc((100svh - 35.75rem) * 2.118)));
+      width: min(100%, max(39rem, calc((100svh - 38.25rem) * 2.118)));
     }
     .player-slot {
       width: min(100%, calc(15rem + var(--doppler-width) + var(--doppler-gap)));
@@ -270,6 +270,10 @@
       <input type="file" accept="audio/*,.wav,.aif,.aiff,.flac,.ogg,.opus,.m4a,.mp3" hidden>
       <label class="loop"><input type="checkbox" checked> Loop</label>
     </div>
+    <label class="pitch-shift"><span>Gain</span>
+      <input class="trim" type="range" min="-24" max="12" step="0.5" value="0">
+      <output class="trim-value">0 dB</output>
+    </label>
     <label class="rate-control">
       <span class="speed-label"><span>Tape speed mode</span><output class="rate-value">1.0×</output></span>
       <input class="rate" type="range" min="-101" max="101" step="1" value="51">
@@ -860,6 +864,10 @@ function stopSignalsmith(stretch, time) {
     return Math.sign(position) * 10 ** ((Math.abs(position) - 51) / 50);
   }
 
+  function gainFromDecibels(decibels) {
+    return 10 ** (decibels / 20);
+  }
+
   function createPlayer(number) {
     const name = 'Sound ' + number;
     const template = document.getElementById('player-template');
@@ -871,6 +879,7 @@ function stopSignalsmith(stretch, time) {
       filename: card.querySelector('.file-name'),
       error: card.querySelector('.error'),
       loop: card.querySelector('.loop input'),
+      trim: card.querySelector('.trim'),
       rate: card.querySelector('.rate'),
       pitch: card.querySelector('.preserve-pitch'),
       pitchOffset: card.querySelector('.pitch-offset'),
@@ -885,10 +894,25 @@ function stopSignalsmith(stretch, time) {
     load.setAttribute('aria-label', 'Load ' + name);
     load.addEventListener('click', () => player.file.click());
     player.loop.setAttribute('aria-label', 'Loop ' + name);
+    player.trim.setAttribute('aria-label', 'Gain ' + name);
     player.rate.setAttribute('aria-label', 'Tape speed mode ' + name);
     player.pitch.setAttribute('aria-label', 'Pitch/Stretch mode ' + name);
     player.pitchOffset.setAttribute('aria-label', 'Signalsmith Pitch ' + name);
     const dopplerControls = createDopplerControls(player, number - 1);
+    const trimValue = card.querySelector('.trim-value');
+    function updateTrim() {
+      const decibels = Number(player.trim.value);
+      const display = (decibels > 0 ? '+' : '') + decibels + ' dB';
+      trimValue.value = display;
+      player.trim.setAttribute('aria-valuetext', display);
+      if (player.bus) player.bus.gain.setTargetAtTime(gainFromDecibels(decibels), context.currentTime, 0.015);
+    }
+    player.trim.addEventListener('input', updateTrim);
+    player.trim.addEventListener('dblclick', () => {
+      player.trim.value = player.trim.defaultValue;
+      updateTrim();
+    });
+    updateTrim();
     const pitchValue = card.querySelector('.pitch-offset-value');
     function updatePitchOffset() {
       const semitones = Number(player.pitchOffset.value);
@@ -991,6 +1015,7 @@ function stopSignalsmith(stretch, time) {
         player.node = node;
         player.buffer = buffer;
         player.bus = context.createGain();
+        player.bus.gain.value = gainFromDecibels(Number(player.trim.value));
         player.originalGain = context.createGain();
         player.stretchGain = context.createGain();
         player.stretchGain.gain.value = 0;

@@ -95,7 +95,9 @@
   .fft-settings .window-control { grid-template-columns: auto minmax(0, 1fr); }
   .window-control input { grid-column: 1 / -1; grid-row: 2; }
   .player-effects { display: grid; gap: .3rem; width: min(100%, 14rem); min-width: 0; font-size: .875rem; }
-  .effect-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .15rem .4rem; }
+  .effect-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .4rem; }
+  .effect-actions input { flex: none; margin: 0; }
+  .effect-actions .loop { min-width: 0; overflow-wrap: anywhere; }
   .player-effects .effect-settings-toggle { min-height: 1.65rem; padding: 0 .3rem; }
   .effect-controls { display: grid; gap: .3rem; padding-block: .2rem; }
   .effect-controls[hidden] { display: none; }
@@ -114,7 +116,7 @@
   .speed input { width: 100%; margin-inline: 0; }
   @media (min-width: 900px) {
     .mix-board {
-      --doppler-width: clamp(7.5rem, 10vw, 9rem);
+      --doppler-width: clamp(9.5rem, 13vw, 11rem);
       --doppler-gap: .5rem;
       width: min(100%, max(39rem, calc((100svh - 30.75rem) * 2.118)));
     }

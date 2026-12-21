@@ -38,7 +38,7 @@
   .guide { fill: none; stroke: #965481; stroke-width: 1.5; }
   #automata-trace { fill: none; stroke: #efa7d6; stroke-width: 2.5; }
   .mix-dot { fill: #d7f9ab; stroke: #27192a; stroke-width: 3; }
-  .player { display: grid; justify-items: center; gap: .2rem; min-width: 0; width: min(100%, 15rem); padding-inline: .2rem; text-align: center; }
+  .player { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: .2rem; min-width: 0; width: min(100%, 15rem); padding-inline: .2rem; text-align: center; }
   .player-slot { display: grid; justify-items: center; align-items: start; gap: .3rem; width: min(100%, 15rem); min-width: 0; }
   .player-slot[data-sound="1"] { grid-area: sound1; }
   .player-slot[data-sound="2"] { grid-area: sound2; }

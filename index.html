@@ -114,6 +114,7 @@
   .speed-label { display: flex; justify-content: space-between; gap: .5rem; }
   .speed input { width: 100%; margin-inline: 0; }
   @media (min-width: 900px) {
+    .mixer { container-type: inline-size; }
     .mix-board {
       --doppler-width: clamp(9.5rem, 17vw, 11.25rem);
       --doppler-gap: .5rem;
@@ -129,6 +130,11 @@
     }
     /* Each player moves left by half the width reserved for its effect controls. */
     .stage { transform: translateX(calc((var(--doppler-width) + var(--doppler-gap)) / -2)); }
+  }
+  @container (min-width: 43rem) {
+    .mix-actions, .mix-board { grid-area: 1 / 1; align-self: start; }
+    /* Leave room for half of the top player slot and a gap. */
+    .mix-actions { max-width: calc(50% - 13.875rem); }
   }
   @media (max-width: 650px) {
     main { grid-template-columns: minmax(0, 1fr); gap: .75rem; }

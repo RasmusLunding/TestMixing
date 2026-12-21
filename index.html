@@ -66,7 +66,7 @@
     display: grid; gap: .15rem; justify-items: end; padding: .3rem .1rem;
   }
   .morph-parameter-control input[type="range"] { width: 100%; margin: 0; }
-  :is(#morph-direction, #morph-limits) + .slider-value { width: 100%; }
+  #morph-limits + .slider-value { width: 100%; }
   .sample-rate { margin: 0; font-size: .875rem; }
   .sample-rate output { font-variant-numeric: tabular-nums; white-space: nowrap; }
   .player-meta { display: grid; grid-template-columns: minmax(0, 1fr); gap: .1rem; width: 100%; }
@@ -90,6 +90,10 @@
   .fft-settings[hidden] { display: none; }
   .fft-settings .pitch-shift { width: 100%; }
   .fft-settings .window-control { grid-template-columns: auto minmax(0, 1fr); }
+  .fft-window-unit {
+    justify-self: end; max-width: 100%; min-width: 0; min-height: 1.65rem; padding: 0 .25rem;
+    font-size: .75rem;
+  }
   .window-control .slider-value { grid-column: 1 / -1; width: 100%; }
   .window-control input[type="range"] { grid-column: 1 / -1; grid-row: 3; }
   .player-effects { display: grid; gap: .3rem; width: min(100%, 14rem); min-width: 0; font-size: .875rem; }
@@ -221,7 +225,7 @@
             <summary class="morph-help-trigger" aria-describedby="morph-direction-help">Cross-synthesis direction</summary>
             <div class="morph-parameter-control">
               <input id="morph-direction" name="reverse" type="range" min="0" max="1" step="1" value="0" aria-label="Cross-synthesis direction" aria-describedby="morph-direction-help">
-              <input type="text" class="slider-value" value="A shaped by B" size="6" inputmode="decimal" enterkeyhint="done" autocomplete="off">
+              <output for="morph-direction">A shaped by B</output>
             </div>
           </details>
           <span id="morph-direction-help" class="morph-tooltip" role="tooltip">Swap which sound you hear and which provides the spectral shape. A is the first sound in each pair (1–2, 2–3, 3–1).</span>
@@ -304,6 +308,10 @@
     </div>
     <div class="fft-settings" hidden>
       <div class="pitch-shift window-control"><span>Window</span>
+        <select class="fft-window-unit">
+          <option value="ms">ms</option>
+          <option value="samples" disabled>samples</option>
+        </select>
         <input class="fft-window" type="range" min="50" max="180" step="1" value="120">
         <input type="text" class="slider-value" value="120 ms" size="6" inputmode="decimal" enterkeyhint="done" autocomplete="off">
       </div>
@@ -913,9 +921,10 @@ function stopSignalsmith(stretch, time) {
     field.value = display;
   }
 
-  function readSliderPosition(slider, text) {
+  function readSliderPosition(slider, text, windowUnit) {
     const entered = text.trim().replace(/^−/, '-');
-    const normalized = /samples?$/i.test(entered) ? entered.replace(/(?<=\d)[,\s](?=\d{3}\b)/g, '') : entered;
+    const isSamples = windowUnit && (/samples?$/i.test(entered) || (windowUnit === 'samples' && !/[a-z]$/i.test(entered)));
+    const normalized = isSamples ? entered.replace(/(?<=\d)[,.\s](?=\d{3}\b)/g, '') : entered;
     const match = normalized.match(/^([+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+))\s*(%|×|x|db|ms|s|samples?)?$/i);
     if (!match) return NaN;
     const number = Number(match[1].replace(',', '.'));
@@ -925,25 +934,30 @@ function stopSignalsmith(stretch, time) {
       return Math.sign(number) * Math.max(1, 51 + 50 * Math.log10(Math.abs(number)));
     }
     if (slider.matches('.pitch-offset')) return 12 * Math.log2(number);
-    if (slider.matches('.fft-window') && unit?.startsWith('sample')) {
-      return context ? number * 1000 / context.sampleRate : NaN;
+    if (windowUnit) {
+      if (isSamples) return context ? number * 1000 / context.sampleRate : NaN;
+      return !unit || unit === 'ms' ? number : NaN;
     }
     if (slider.name === 'bandLimit') return number / morphMaxBoost;
-    if (slider.closest('.morph-parameter-control') && slider.name !== 'reverse') return number / 100;
+    if (slider.closest('.morph-parameter-control')) return number / 100;
     return number;
   }
 
   function bindSliderValue(slider) {
     const row = slider.closest('.speed, .rate-control, .pitch-shift, .morph-parameter-control');
     const field = row.querySelector('.slider-value');
+    if (!field) return;
+    const windowUnit = row.querySelector('.fft-window-unit');
     const label = slider.getAttribute('aria-label');
-    const hint = slider.name === 'reverse' ? '0 for A shaped by B, 1 for B shaped by A'
-      : slider.name === 'bandLimit' ? 'boost limit in dB'
-      : slider.matches('.fft-window') ? 'milliseconds, or add samples after the sample count' : '';
+    const hint = slider.name === 'bandLimit' ? 'boost limit in dB'
+      : windowUnit ? 'a window value in milliseconds or samples' : '';
     field.setAttribute('aria-label', label + ' value' + (hint ? ' (' + hint + ')' : ''));
     if (hint) field.title = hint;
     field.addEventListener('focus', () => {
-      if (slider.name === 'reverse' || slider.matches('.fft-window')) field.value = slider.value;
+      if (windowUnit) field.value = slider.value;
+      if (windowUnit?.value === 'samples' && context) {
+        field.value = Math.round(Number(slider.value) * context.sampleRate / 1000);
+      }
       if (slider.name === 'bandLimit') field.value = (Number(slider.value) * morphMaxBoost).toFixed(1);
       field.select();
     });
@@ -957,7 +971,7 @@ function stopSignalsmith(stretch, time) {
       if (event.key === 'Escape') field.blur();
       if (event.key !== 'Enter') return;
       event.preventDefault();
-      const position = readSliderPosition(slider, field.value);
+      const position = readSliderPosition(slider, field.value, windowUnit?.value);
       if (!Number.isFinite(position)) {
         field.setCustomValidity('Enter ' + (hint || 'a numeric value') + '.');
         field.reportValidity();
@@ -1038,13 +1052,17 @@ function stopSignalsmith(stretch, time) {
     });
     updatePitchOffset();
     const fftWindow = card.querySelector('.fft-window');
+    const fftWindowUnit = card.querySelector('.fft-window-unit');
+    const fftSamplesUnit = fftWindowUnit.querySelector('[value="samples"]');
     const fftOverlap = card.querySelector('.fft-overlap');
     fftWindow.setAttribute('aria-label', 'FFT window ' + name);
+    fftWindowUnit.setAttribute('aria-label', 'FFT window unit ' + name);
     fftOverlap.setAttribute('aria-label', 'FFT overlap ' + name);
     function updateFftReadouts() {
       const blockMs = Number(fftWindow.value);
       const overlap = Number(fftOverlap.value);
       const samples = context && Math.round(blockMs / 1000 * context.sampleRate);
+      fftSamplesUnit.disabled = !context;
       setSliderReadout(fftWindow.nextElementSibling, samples
         ? samples.toLocaleString() + ' samples / ' + blockMs + ' ms'
         : blockMs + ' ms');

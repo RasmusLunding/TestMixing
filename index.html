@@ -94,7 +94,7 @@
   .fft-settings .pitch-shift { width: 100%; }
   .fft-settings .window-control { grid-template-columns: auto minmax(0, 1fr); }
   .window-control input { grid-column: 1 / -1; grid-row: 2; }
-  .doppler { width: min(100%, 14rem); min-width: 0; font-size: .875rem; }
+  .player-effects { display: grid; gap: .3rem; width: min(100%, 14rem); min-width: 0; font-size: .875rem; }
   .doppler-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .15rem .4rem; }
   .doppler .doppler-settings-toggle { min-height: 1.65rem; padding: 0 .3rem; }
   .doppler-controls { display: grid; gap: .3rem; padding-block: .2rem; }
@@ -302,7 +302,9 @@
     <p class="error" role="status"></p>
   </section>
 </template>
-<template id="doppler-template">
+<template id="player-effects-template">
+  <div class="player-effects">
+    <label class="loop"><input class="reverb-enabled" type="checkbox"> Reverb</label>
     <div class="doppler" role="group">
       <div class="doppler-actions">
         <label class="loop"><input class="doppler-enabled" type="checkbox"> Doppler delay</label>
@@ -327,6 +329,7 @@
         </label>
       </div>
     </div>
+  </div>
 </template>
 <script>
 // Trace 1: a smooth three-petal curve, interpreted from the supplied drawing.
@@ -846,6 +849,8 @@ function stopSignalsmith(stretch, time) {
   const morphSettings = document.getElementById('morph-settings');
   const morphAdjustments = morphSettings.querySelectorAll('.morph-parameter-control input');
   const morphPairs = [[0, 1], [1, 2], [2, 0]];
+  const reverbDuration = 1.2;
+  let roomImpulse;
   let context;
   const players = [1, 2, 3].map(createPlayer);
   let output;
@@ -898,7 +903,7 @@ function stopSignalsmith(stretch, time) {
     player.rate.setAttribute('aria-label', 'Tape speed mode ' + name);
     player.pitch.setAttribute('aria-label', 'Pitch/Stretch mode ' + name);
     player.pitchOffset.setAttribute('aria-label', 'Signalsmith Pitch ' + name);
-    const dopplerControls = createDopplerControls(player, number - 1);
+    const effectControls = createEffectControls(player, number - 1);
     const trimValue = card.querySelector('.trim-value');
     function updateTrim() {
       const decibels = Number(player.trim.value);
@@ -993,6 +998,7 @@ function stopSignalsmith(stretch, time) {
       player.node?.port.close();
       player.node = null;
       releaseStretch(player);
+      releaseReverb(player);
       releaseDoppler(player);
       player.bus?.disconnect();
       player.buffer = null;
@@ -1036,6 +1042,7 @@ function stopSignalsmith(stretch, time) {
           player.node = null;
           player.active = false;
           releaseStretch(player);
+          releaseReverb(player);
           releaseDoppler(player);
           player.bus.disconnect();
           player.buffer = null;
@@ -1047,7 +1054,8 @@ function stopSignalsmith(stretch, time) {
           buffer.getChannelData(index).slice());
         node.port.postMessage({ type: 'buffer', channels }, channels.map(channel => channel.buffer));
         sendSettings(player);
-        const mixSource = connectDoppler(player, gains[number - 1]);
+        const weight = gains[number - 1];
+        const mixSource = connectReverb(player, connectDoppler(player, weight), weight);
         mixSource.connect(player.gain);
         morphPairs.forEach(([first, second], index) => {
           if (number - 1 === first) mixSource.connect(morphNodes[index], 0, 0);
@@ -1065,17 +1073,22 @@ function stopSignalsmith(stretch, time) {
     const slot = document.createElement('div');
     slot.className = 'player-slot';
     slot.dataset.sound = number;
-    slot.append(card, dopplerControls);
+    slot.append(card, effectControls);
     const board = document.getElementById('mix-board');
     if (number === 1) board.prepend(slot);
     else board.append(slot);
     return player;
   }
 
-  function createDopplerControls(player, index) {
-    const template = document.getElementById('doppler-template');
+  function createEffectControls(player, index) {
+    const template = document.getElementById('player-effects-template');
     const controls = template.content.firstElementChild.cloneNode(true);
-    controls.setAttribute('aria-label', 'Doppler delay ' + player.name);
+    controls.querySelector('.doppler').setAttribute('aria-label', 'Doppler delay ' + player.name);
+    player.reverbEnabled = controls.querySelector('.reverb-enabled');
+    player.reverbEnabled.setAttribute('aria-label', 'Enable reverb ' + player.name);
+    player.reverbEnabled.addEventListener('change', () => {
+      if (player.reverb) updateReverb(player, gains[index], context.currentTime);
+    });
     const enabled = controls.querySelector('.doppler-enabled');
     const settingsButton = controls.querySelector('.doppler-settings-toggle');
     const panel = controls.querySelector('.doppler-controls');
@@ -1118,6 +1131,84 @@ function stopSignalsmith(stretch, time) {
     for (const control of [min, max, pitch, wet]) control.addEventListener('input', updateControls);
     updateControls();
     return controls;
+  }
+
+  function makeRoomImpulse() {
+    const rate = context.sampleRate;
+    const buffer = context.createBuffer(2, Math.ceil(rate * reverbDuration), rate);
+    const start = Math.round(rate * 0.012);
+    const rise = rate * 0.018;
+    const decay = Math.exp(-7 / (buffer.length - start));
+    const smoothing = 1 - Math.exp(-2 * Math.PI * 3200 / rate);
+    let seed = 1234567;
+    const reflections = [[.019, .031, .047], [.023, .036, .052]];
+    for (let channel = 0; channel < 2; channel++) {
+      const samples = buffer.getChannelData(channel);
+      let envelope = 1;
+      let filtered = 0;
+      for (let i = start; i < samples.length; i++) {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        const noise = seed / 0x80000000 - 1;
+        filtered += smoothing * (noise - filtered);
+        samples[i] = filtered * envelope * Math.min(1, (i - start) / rise);
+        envelope *= decay;
+      }
+      reflections[channel].forEach((time, index) => {
+        samples[Math.round(time * rate)] += 0.7 * 0.65 ** index;
+      });
+    }
+    return buffer;
+  }
+
+  function connectReverb(player, input, weight) {
+    const dry = context.createGain();
+    const wet = context.createGain();
+    const mix = context.createGain();
+    input.connect(dry).connect(mix);
+    wet.connect(mix);
+    const amount = player.reverbEnabled.checked ? 1 - weight : 0;
+    dry.gain.value = 1 - amount;
+    wet.gain.value = amount;
+    player.reverb = { input, dry, wet, mix, amount, convolver: null, bypassTimer: null };
+    updateReverb(player, weight, context.currentTime);
+    return mix;
+  }
+
+  function releaseReverb(player) {
+    const effect = player.reverb;
+    if (!effect) return;
+    clearTimeout(effect.bypassTimer);
+    effect.mix.disconnect();
+    player.reverb = null;
+  }
+
+  function updateReverb(player, weight, time) {
+    const effect = player.reverb;
+    const enabled = player.reverbEnabled.checked;
+    if (enabled) {
+      clearTimeout(effect.bypassTimer);
+      effect.bypassTimer = null;
+      if (!effect.convolver) {
+        const convolver = context.createConvolver();
+        roomImpulse ??= makeRoomImpulse();
+        convolver.buffer = roomImpulse;
+        effect.input.connect(convolver).connect(effect.wet);
+        effect.convolver = convolver;
+      }
+    } else if (effect.convolver && effect.bypassTimer === null) {
+      effect.bypassTimer = setTimeout(() => {
+        effect.input.disconnect(effect.convolver);
+        effect.convolver.disconnect();
+        effect.convolver = null;
+        effect.bypassTimer = null;
+      }, 120);
+    }
+
+    const amount = enabled ? 1 - weight : 0;
+    if (amount === effect.amount) return;
+    effect.dry.gain.setTargetAtTime(1 - amount, time, 0.02);
+    effect.wet.gain.setTargetAtTime(amount, time, 0.02);
+    effect.amount = amount;
   }
 
   function dopplerDelayAt({ minSeconds, maxSeconds }, weight) {
@@ -1537,14 +1628,16 @@ function stopSignalsmith(stretch, time) {
   function pauseMediaWhenIdle() {
     if (!mediaOutput || players.some(isActive)) return;
     clearTimeout(mediaPauseTimer);
-    // Allow the longest active delay and the spectral processor's final window to reach the output.
-    const tailSeconds = Math.max(0, ...players.map(player =>
-      player.doppler?.wetAmount
+    // Let each player's active effects and the spectral processor finish their tails.
+    const tailSeconds = Math.max(0, ...players.map(player => {
+      const delay = player.doppler?.wetAmount
         ? Math.max(player.dopplerSettings.maxSeconds,
           Math.max(player.doppler.from, player.doppler.target)
           + Math.max(player.doppler.offsetFrom, player.doppler.offsetTarget),
           ...(player.doppler.boost?.active ? player.doppler.boost.heads.map(head => Math.max(head.from, head.target)) : []))
-        : 0));
+        : 0;
+      return delay + (player.reverb?.convolver && player.reverbEnabled.checked ? reverbDuration : 0);
+    }));
     mediaPauseTimer = setTimeout(() => {
       if (!players.some(isActive)) mediaOutput?.pause();
     }, 60 + tailSeconds * 1000);
@@ -1714,6 +1807,7 @@ function stopSignalsmith(stretch, time) {
     players.forEach((player, index) => {
       player.gain.gain.setTargetAtTime(morphMode ? 0 : gains[index], time, 0.015);
       if (player.doppler) updateDoppler(player, gains[index], time);
+      if (player.reverb) updateReverb(player, gains[index], time);
     });
     if (!morphMode || !morphNodes.length) {
       morphNodes.forEach(node => node.parameters.get('level').setValueAtTime(0, time));

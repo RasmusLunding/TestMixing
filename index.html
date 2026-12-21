@@ -117,10 +117,10 @@
     .mix-board {
       --doppler-width: clamp(9.5rem, 17vw, 11.25rem);
       --doppler-gap: .5rem;
-      width: min(100%, max(39rem, calc((100svh - 30.75rem) * 2.118)));
+      width: min(100%, max(42rem, calc((100svh - 30.75rem) * 2.118 + 3rem)));
     }
     .mix-board:has(.fft-settings:not([hidden])) {
-      width: min(100%, max(39rem, calc((100svh - 38.25rem) * 2.118)));
+      width: min(100%, max(42rem, calc((100svh - 38.25rem) * 2.118 + 3rem)));
     }
     .player-slot {
       width: min(100%, calc(15rem + var(--doppler-width) + var(--doppler-gap)));

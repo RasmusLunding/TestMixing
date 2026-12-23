@@ -160,7 +160,7 @@
     .path-controls { width: min(100%, 26rem); grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
     .path-controls { gap: .4rem .65rem; }
     .path-controls h1 { font-size: 1rem; align-self: center; }
-    .path-controls fieldset, #mixer-error, .mode-control, .morph-settings, #morph-info, .sample-rate, .audio-output, #audio-output-error, .performance-monitor { grid-column: 1 / -1; }
+    .path-controls fieldset, #mixer-error, .mode-control, .morph-settings, #morph-info, .sample-rate, .audio-output, #audio-output-error, .playback-test, .performance-monitor { grid-column: 1 / -1; }
     .path-controls .direction { grid-row: 3; display: flex; flex-wrap: wrap; gap: .25rem .55rem; padding: .3rem .45rem .45rem; font-size: .875rem; }
     .path-controls .trace { grid-row: 2; }
     .path-controls .speed { grid-row: 2; align-self: end; }
@@ -270,6 +270,12 @@
       </select>
     </label>
     <p id="audio-output-error" class="error" role="status"></p>
+    <label class="trace playback-test">Playback test
+      <select id="playback-test">
+        <option value="normal">Normal playback</option>
+        <option value="native">Native 1.0× (Direct)</option>
+      </select>
+    </label>
     <details id="performance-monitor" class="performance-monitor">
       <summary>Performance monitor</summary>
       <dl>
@@ -1072,6 +1078,7 @@ function stopSignalsmith(stretch, time) {
   const sampleRateReadout = document.getElementById('audio-sample-rate');
   const outputMode = document.getElementById('audio-output');
   const outputError = document.getElementById('audio-output-error');
+  const playbackTest = document.getElementById('playback-test');
   const performancePanel = document.getElementById('performance-monitor');
   const renderGapCount = document.getElementById('render-gap-count');
   const renderGapPeak = document.getElementById('render-gap-peak');
@@ -1086,6 +1093,7 @@ function stopSignalsmith(stretch, time) {
   const morphPairs = [[0, 1], [1, 2], [2, 0]];
   const roomImpulses = new Map();
   let context;
+  let nativeContext;
   const players = [1, 2, 3].map(createPlayer);
   let output;
   let mediaRoute;
@@ -1108,6 +1116,23 @@ function stopSignalsmith(stretch, time) {
     updateOutputUnderruns();
     applyAudioOutput();
     updateOutputUnderruns();
+  });
+  playbackTest.addEventListener('change', () => {
+    players.filter(isActive).forEach(stop);
+    stopPath();
+    const native = playbackTest.value === 'native';
+    outputMode.disabled = native;
+    if (native) {
+      outputMode.value = 'direct';
+      outputError.textContent = '';
+      useDirectOutput();
+      if (context && context.state !== 'suspended') context.suspend().catch(() => {});
+    } else if (nativeContext) {
+      nativeContext.close().catch(() => {});
+      nativeContext = null;
+    }
+    mixerError.textContent = '';
+    renderPlayback();
   });
   performancePanel.addEventListener('toggle', syncPerformanceMonitor);
   document.getElementById('performance-reset').addEventListener('click', () => {
@@ -1327,7 +1352,10 @@ function stopSignalsmith(stretch, time) {
       updateRate();
       if (!player.tapeSpeedEnabled.checked) sendSettings(player);
     });
-    player.loop.addEventListener('change', () => sendSettings(player));
+    player.loop.addEventListener('change', () => {
+      if (player.nativeRun) player.nativeRun.source.loop = player.loop.checked;
+      sendSettings(player);
+    });
     player.pitch.addEventListener('change', () => {
       player.error.textContent = '';
       if (player.pitch.value === 'signalsmith' && !context) {
@@ -2210,14 +2238,14 @@ function stopSignalsmith(stretch, time) {
 
   function renderPlayback() {
     const active = players.some(isActive);
-    const ready = morphMode
-      ? players.filter(player => player.node).length >= 2
-      : players.some(player => player.node);
+    const native = playbackTest.value === 'native';
+    const available = players.filter(player => native ? player.buffer : player.node).length;
+    const ready = available >= (!native && morphMode ? 2 : 1);
     mixButton.disabled = !ready && !active;
     mixButton.textContent = active ? 'Stop mix' : 'Start mix';
     for (const player of players) {
       const playing = isActive(player);
-      player.play.disabled = !player.node;
+      player.play.disabled = !(native ? player.buffer : player.node);
       player.play.setAttribute('aria-pressed', String(playing));
       player.play.setAttribute('aria-label', (playing ? 'Stop ' : 'Play ') + player.name);
       player.play.querySelector('path').setAttribute('d', playing ? 'M5 5h14v14H5z' : 'M6 3l15 9-15 9z');
@@ -2281,7 +2309,7 @@ function stopSignalsmith(stretch, time) {
   }
 
   function syncStretch(player) {
-    if (!player.active || player.pitch.value !== 'signalsmith') {
+    if (!player.active || player.nativeRun || player.pitch.value !== 'signalsmith') {
       if (player.usingStretch) {
         routeStretch(player, false);
         stopSignalsmith(player.stretch, context.currentTime + 0.06);
@@ -2438,7 +2466,7 @@ function stopSignalsmith(stretch, time) {
   }
 
   function updateOutputUnderruns() {
-    const current = mediaRoute ? undefined : context?.playbackStats?.underrunEvents;
+    const current = mediaRoute || playbackTest.value === 'native' ? undefined : context?.playbackStats?.underrunEvents;
     if (Number.isFinite(current) && previousUnderruns !== undefined) {
       underrunCount += Math.max(0, current - previousUnderruns);
     }
@@ -2450,7 +2478,8 @@ function stopSignalsmith(stretch, time) {
   }
 
   function syncPerformanceMonitor() {
-    const shouldMeasure = performancePanel.open && context?.state === 'running' && players.some(isActive);
+    const native = playbackTest.value === 'native';
+    const shouldMeasure = !native && performancePanel.open && context?.state === 'running' && players.some(isActive);
     if (shouldMeasure && workletsReady && !renderMonitor && !renderMonitorFailed) {
       try {
         // A sink with no output observes the mix without inserting a node in the playback path.
@@ -2484,7 +2513,8 @@ function stopSignalsmith(stretch, time) {
       renderMonitor?.port.postMessage({ active, revision: monitorRevision });
     }
     if (performancePanel.open) {
-      performanceStatus.textContent = renderMonitorFailed ? 'Render timing unavailable.'
+      performanceStatus.textContent = native ? 'The monitor measures Normal playback only.'
+        : renderMonitorFailed ? 'Render timing unavailable.'
         : measuring ? 'Measuring during playback.' : 'Start playback to measure.';
     }
     updateOutputUnderruns();
@@ -2520,8 +2550,77 @@ function stopSignalsmith(stretch, time) {
     }, 60 + tailSeconds * 1000);
   }
 
+  function startNative(selected) {
+    const AudioContext = window.AudioContext || window.webkitAudioContext;
+    try {
+      nativeContext ??= new AudioContext({ sampleRate: context.sampleRate });
+    } catch {
+      mixerError.textContent = 'Native playback could not start.';
+      return;
+    }
+    const audio = nativeContext;
+    const suspend = context.suspend();
+    // Resume in the Play handler to retain Safari's user gesture.
+    const resume = audio.resume();
+    const requested = [];
+    for (const player of selected) {
+      if (!player.buffer || player.active) continue;
+      const source = audio.createBufferSource();
+      const gain = audio.createGain();
+      source.buffer = player.buffer;
+      source.loop = player.loop.checked;
+      source.connect(gain).connect(audio.destination);
+      gain.gain.value = 0;
+      const run = { source, gain, started: false };
+      player.nativeRun = run;
+      player.active = true;
+      player.error.textContent = '';
+      requested.push([player, run]);
+      source.onended = () => {
+        if (player.nativeRun !== run) return;
+        run.started = false;
+        releaseNativeRun(player);
+        renderPlayback();
+      };
+    }
+    function reportNativeFailure() {
+      const current = requested.filter(([player, run]) => player.nativeRun === run);
+      if (!current.length) return;
+      current.forEach(([player]) => stop(player));
+      mixerError.textContent = 'Native playback could not start. Press Play again to retry.';
+    }
+    const timer = setTimeout(reportNativeFailure, 1800);
+    Promise.all([suspend, resume]).then(() => {
+      const time = audio.currentTime + 0.01;
+      for (const [player, run] of requested) {
+        if (player.nativeRun !== run) continue;
+        // Match the Gain Mixing level without running the usual mixer graph.
+        const level = gainFromDecibels(Number(player.trim.value)) * gains[players.indexOf(player)];
+        run.gain.gain.setValueAtTime(0, time);
+        run.gain.gain.linearRampToValueAtTime(level, time + 0.004);
+        run.source.start(time);
+        run.started = true;
+      }
+    }).catch(reportNativeFailure).finally(() => clearTimeout(timer));
+    renderPlayback();
+  }
+
+  function releaseNativeRun(player) {
+    const { source, gain, started } = player.nativeRun;
+    player.nativeRun = null;
+    player.active = false;
+    source.onended = null;
+    if (started) source.stop();
+    source.disconnect();
+    gain.disconnect();
+  }
+
   function start(selected) {
     mixerError.textContent = '';
+    if (playbackTest.value === 'native') {
+      startNative(selected);
+      return;
+    }
     // Request both from the click handler so Safari sees the user gesture.
     const resume = context.resume();
     clearTimeout(mediaPauseTimer);
@@ -2558,6 +2657,11 @@ function stopSignalsmith(stretch, time) {
   }
 
   function stop(player) {
+    if (player.nativeRun) {
+      releaseNativeRun(player);
+      renderPlayback();
+      return;
+    }
     ++player.run;
     player.active = false;
     player.node?.port.postMessage({ type: 'stop' });

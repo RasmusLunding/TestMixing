@@ -113,7 +113,7 @@
   .effect-controls { display: grid; gap: .3rem; padding-block: .2rem; }
   .effect-controls[hidden] { display: none; }
   .effect-controls .rate-control { width: 100%; }
-  .lowpass .slider-value { width: 9ch; }
+  :is(.lowpass, .feedback-delay) .slider-value { width: 9ch; }
   .effect-controls select { min-height: 1.75rem; padding: 0 .15rem; width: 100%; }
   .pitch select { min-height: 1.65rem; padding: 0 .25rem; max-width: 100%; }
   .file-name { font-size: .8rem; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -430,6 +430,31 @@
           <span class="speed-label"><span>Max cutoff</span><input type="text" class="slider-value" value="20000 Hz" size="6" inputmode="decimal" enterkeyhint="done" autocomplete="off"></span>
           <input class="lowpass-max" type="range" min="200" max="20000" step="1" value="20000">
         </div>
+      </div>
+    </div>
+    <div class="feedback-delay" role="group">
+      <div class="effect-actions">
+        <label class="loop"><input class="feedback-delay-enabled" type="checkbox"> Feedback delay</label>
+        <button class="feedback-delay-toggle effect-settings-toggle" type="button" aria-expanded="false">Settings</button>
+      </div>
+      <div class="feedback-delay-controls effect-controls" hidden>
+        <div class="rate-control">
+          <span class="speed-label"><span>Delay time</span><input type="text" class="slider-value" value="350 ms" size="6" inputmode="decimal" enterkeyhint="done" autocomplete="off"></span>
+          <input class="feedback-time" type="range" min="10" max="2000" step="1" value="350">
+        </div>
+        <div class="rate-control">
+          <span class="speed-label"><span>Feedback</span><input type="text" class="slider-value" value="35%" size="6" inputmode="decimal" enterkeyhint="done" autocomplete="off"></span>
+          <input class="feedback-amount" type="range" min="0" max="90" step="1" value="35">
+        </div>
+        <div class="rate-control">
+          <span class="speed-label"><span>Lowpass cutoff</span><input type="text" class="slider-value" value="4000 Hz" size="6" inputmode="decimal" enterkeyhint="done" autocomplete="off"></span>
+          <input class="feedback-cutoff" type="range" min="100" max="20000" step="1" value="4000">
+        </div>
+        <div class="rate-control">
+          <span class="speed-label"><span>Wet mix</span><input type="text" class="slider-value" value="25%" size="6" inputmode="decimal" enterkeyhint="done" autocomplete="off"></span>
+          <input class="feedback-wet" type="range" min="0" max="100" step="1" value="25">
+        </div>
+        <label class="loop"><input class="feedback-pingpong" type="checkbox"> Ping-pong</label>
       </div>
     </div>
   </div>
@@ -1127,7 +1152,11 @@ function stopSignalsmith(stretch, time) {
       if (isSamples) return context ? number * 1000 / context.sampleRate : NaN;
       return !unit || unit === 'ms' ? number : NaN;
     }
-    if (slider.matches('.lowpass-min, .lowpass-max')) {
+    if (slider.matches('.feedback-time')) {
+      if (unit === 's') return number * 1000;
+      return !unit || unit === 'ms' ? number : NaN;
+    }
+    if (slider.matches('.lowpass-min, .lowpass-max, .feedback-cutoff')) {
       if (unit === 'khz') return number * 1000;
       return !unit || unit === 'hz' ? number : NaN;
     }
@@ -1324,6 +1353,7 @@ function stopSignalsmith(stretch, time) {
       player.node = null;
       releaseStretch(player);
       releaseReverb(player);
+      releaseFeedbackDelay(player);
       releaseLowpass(player);
       releaseDoppler(player);
       player.bus?.disconnect();
@@ -1369,6 +1399,7 @@ function stopSignalsmith(stretch, time) {
           player.active = false;
           releaseStretch(player);
           releaseReverb(player);
+          releaseFeedbackDelay(player);
           releaseLowpass(player);
           releaseDoppler(player);
           player.bus.disconnect();
@@ -1384,7 +1415,8 @@ function stopSignalsmith(stretch, time) {
         const weight = gains[number - 1];
         const delayed = connectDoppler(player, weight);
         const filtered = connectLowpass(player, delayed, weight);
-        const mixSource = connectReverb(player, filtered, weight);
+        const echoed = connectFeedbackDelay(player, filtered);
+        const mixSource = connectReverb(player, echoed, weight);
         mixSource.connect(player.gain);
         morphPairs.forEach(([first, second], index) => {
           if (number - 1 === first) mixSource.connect(morphNodes[index], 0, 0);
@@ -1415,6 +1447,7 @@ function stopSignalsmith(stretch, time) {
     controls.querySelector('.doppler').setAttribute('aria-label', 'Doppler delay ' + player.name);
     bindReverbControls(player, controls, index);
     bindLowpassControls(player, controls, index);
+    bindFeedbackDelayControls(player, controls, index);
     const enabled = controls.querySelector('.doppler-enabled');
     const settingsButton = controls.querySelector('.doppler-settings-toggle');
     const preset = controls.querySelector('.doppler-preset');
@@ -1644,19 +1677,7 @@ function stopSignalsmith(stretch, time) {
     const slope = settings.enabled ? settings.slope : null;
     if (slope === effect.activeSlope) return;
     if (slope !== null && !effect.paths.has(slope)) makeLowpassPath(effect, slope);
-    if (time >= effect.switchAt) {
-      // Switch at zero level so the dry and phase-shifted signals never overlap.
-      const fade = 0.004;
-      const level = Math.min(1, (time - effect.switchAt) / fade);
-      const gate = effect.mix.gain;
-      gate.cancelScheduledValues(time);
-      gate.setValueAtTime(level, time);
-      effect.switchAt = time + fade;
-      gate.linearRampToValueAtTime(0, effect.switchAt);
-      gate.linearRampToValueAtTime(1, effect.switchAt + fade);
-    }
-    // A second selection during the fade-out replaces the pending route.
-    const switchAt = effect.switchAt;
+    const switchAt = scheduleQuietSwitch(effect, effect.mix.gain, time);
     effect.dry.gain.cancelScheduledValues(switchAt);
     effect.dry.gain.setValueAtTime(Number(slope === null), switchAt);
     for (const [pathSlope, path] of effect.paths) {
@@ -1667,6 +1688,185 @@ function stopSignalsmith(stretch, time) {
         : setTimeout(() => disconnectLowpassPath(effect, pathSlope, path), 100);
     }
     effect.activeSlope = slope;
+  }
+
+  function scheduleQuietSwitch(timing, gain, time) {
+    // A change during fade-out can use the same zero-gain switch point.
+    if (time < timing.switchAt) return timing.switchAt;
+    const fade = 0.004;
+    const level = Math.min(1, (time - timing.switchAt) / fade);
+    gain.cancelScheduledValues(time);
+    gain.setValueAtTime(level, time);
+    timing.switchAt = time + fade;
+    gain.linearRampToValueAtTime(0, timing.switchAt);
+    gain.linearRampToValueAtTime(1, timing.switchAt + fade);
+    return timing.switchAt;
+  }
+
+  function bindFeedbackDelayControls(player, controls, index) {
+    const group = controls.querySelector('.feedback-delay');
+    const enabled = group.querySelector('.feedback-delay-enabled');
+    const button = group.querySelector('.feedback-delay-toggle');
+    const panel = group.querySelector('.feedback-delay-controls');
+    const delay = group.querySelector('.feedback-time');
+    const feedback = group.querySelector('.feedback-amount');
+    const cutoff = group.querySelector('.feedback-cutoff');
+    const wet = group.querySelector('.feedback-wet');
+    const pingPong = group.querySelector('.feedback-pingpong');
+    const ranges = [[delay, 'Feedback delay time', ' ms'], [feedback, 'Feedback amount', '%'],
+      [cutoff, 'Feedback lowpass cutoff', ' Hz'], [wet, 'Feedback delay wet mix', '%']];
+    panel.id = 'feedback-delay-controls-' + (index + 1);
+    group.setAttribute('aria-label', 'Feedback delay ' + player.name);
+    enabled.setAttribute('aria-label', 'Enable Feedback delay ' + player.name);
+    button.setAttribute('aria-label', 'Feedback delay settings ' + player.name);
+    button.setAttribute('aria-controls', panel.id);
+    pingPong.setAttribute('aria-label', 'Feedback delay Ping-pong ' + player.name);
+    button.addEventListener('click', () => {
+      panel.hidden = !panel.hidden;
+      button.setAttribute('aria-expanded', String(!panel.hidden));
+    });
+
+    function updateControls(event) {
+      for (const [control, , unit] of ranges) {
+        const display = control.value + unit;
+        setSliderReadout(control.parentElement.querySelector('.slider-value'), display);
+        control.setAttribute('aria-valuetext', display);
+      }
+      if (event?.target === delay && event.type === 'input') return;
+      player.feedbackSettings = {
+        enabled: enabled.checked, seconds: Number(delay.value) / 1000, amount: Number(feedback.value) / 100,
+        cutoff: Number(cutoff.value), wet: Number(wet.value) / 100, pingPong: pingPong.checked
+      };
+      if (player.feedbackDelay) updateFeedbackDelay(player);
+    }
+
+    for (const [control, label] of ranges) {
+      control.setAttribute('aria-label', label + ' ' + player.name);
+      control.addEventListener('input', updateControls);
+    }
+    for (const control of [enabled, delay, pingPong]) control.addEventListener('change', updateControls);
+    updateControls();
+  }
+
+  function connectFeedbackDelay(player, input) {
+    const dry = context.createGain();
+    const mix = context.createGain();
+    input.connect(dry).connect(mix);
+    player.feedbackDelay = { input, dry, mix, path: null };
+    if (player.feedbackSettings.enabled) updateFeedbackDelay(player);
+    return mix;
+  }
+
+  function makeFeedbackPath(effect, seconds) {
+    const stereoIn = context.createGain();
+    stereoIn.channelCount = 2;
+    stereoIn.channelCountMode = 'explicit';
+    stereoIn.gain.value = 0;
+    const pingIn = context.createGain();
+    pingIn.channelCount = 1;
+    pingIn.channelCountMode = 'explicit';
+    pingIn.gain.value = 0;
+    const leftRight = context.createChannelSplitter(2);
+    const merge = context.createChannelMerger(2);
+    const gate = context.createGain();
+    const repeats = context.createChannelSplitter(2);
+    const wet = context.createGain();
+    wet.gain.value = 0;
+    effect.input.connect(stereoIn).connect(leftRight);
+    effect.input.connect(pingIn);
+    merge.connect(gate).connect(wet).connect(effect.mix);
+    gate.connect(repeats);
+    const channels = [0, 1].map(index => {
+      const delay = context.createDelay(2);
+      delay.delayTime.value = seconds;
+      const filter = context.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.Q.value = -3;
+      const same = context.createGain();
+      const other = context.createGain();
+      same.gain.value = 0;
+      other.gain.value = 0;
+      leftRight.connect(delay, index);
+      delay.connect(merge, 0, index);
+      repeats.connect(filter, index);
+      filter.connect(same).connect(delay);
+      filter.connect(other);
+      return { delay, filter, same, other };
+    });
+    // Feed the first ping to the left, then let the feedback cross to the other side.
+    pingIn.connect(channels[0].delay);
+    channels.forEach(({ other }, index) => other.connect(channels[1 - index].delay));
+    return { stereoIn, pingIn, channels, wet, gate, seconds, switchAt: -Infinity, timer: null,
+      nodes: [stereoIn, pingIn, leftRight, merge, gate, repeats, wet,
+        ...channels.flatMap(({ delay, filter, same, other }) => [delay, filter, same, other])] };
+  }
+
+  function disconnectFeedbackPath(effect) {
+    const path = effect.path;
+    if (!path) return;
+    clearTimeout(path.timer);
+    effect.input.disconnect(path.stereoIn);
+    effect.input.disconnect(path.pingIn);
+    for (const node of path.nodes) node.disconnect();
+    effect.path = null;
+  }
+
+  function releaseFeedbackDelay(player) {
+    const effect = player.feedbackDelay;
+    if (!effect) return;
+    disconnectFeedbackPath(effect);
+    effect.input.disconnect(effect.dry);
+    effect.dry.disconnect();
+    effect.mix.disconnect();
+    player.feedbackDelay = null;
+  }
+
+  function updateFeedbackDelay(player) {
+    const effect = player.feedbackDelay;
+    const settings = player.feedbackSettings;
+    const time = context.currentTime;
+    effect.dry.gain.setTargetAtTime(settings.enabled ? 1 - settings.wet : 1, time, 0.015);
+    if (!settings.enabled) {
+      const path = effect.path;
+      if (path && path.timer === null) {
+        path.wet.gain.setTargetAtTime(0, time, 0.015);
+        path.timer = setTimeout(() => disconnectFeedbackPath(effect), 100);
+      }
+      return;
+    }
+
+    const fresh = !effect.path;
+    const path = effect.path ??= makeFeedbackPath(effect, settings.seconds);
+    clearTimeout(path.timer);
+    path.timer = null;
+    if (path.seconds !== settings.seconds) {
+      const switchAt = scheduleQuietSwitch(path, path.gate.gain, time);
+      for (const { delay } of path.channels) {
+        delay.delayTime.cancelScheduledValues(switchAt);
+        delay.delayTime.setValueAtTime(settings.seconds, switchAt);
+      }
+      path.seconds = settings.seconds;
+    }
+    const set = (parameter, value) => {
+      if (fresh) parameter.value = value;
+      else parameter.setTargetAtTime(value, time, 0.015);
+    };
+    const cutoff = Math.min(settings.cutoff, context.sampleRate / 2);
+    set(path.stereoIn.gain, Number(!settings.pingPong));
+    set(path.pingIn.gain, Number(settings.pingPong));
+    for (const { filter, same, other } of path.channels) {
+      set(filter.frequency, cutoff);
+      set(same.gain, settings.pingPong ? 0 : settings.amount);
+      set(other.gain, settings.pingPong ? settings.amount : 0);
+    }
+    path.wet.gain.setTargetAtTime(settings.wet, time, 0.015);
+  }
+
+  function feedbackTail(player) {
+    const { enabled, seconds, wet, amount } = player.feedbackSettings;
+    if (!player.feedbackDelay?.path || !enabled || !wet) return 0;
+    const repeats = amount ? Math.ceil(Math.log(0.001) / Math.log(amount)) : 0;
+    return seconds * (1 + repeats);
   }
 
   function makeRoomImpulse(duration) {
@@ -2307,7 +2507,7 @@ function stopSignalsmith(stretch, time) {
       const roomTail = reverb?.currentRoom && player.reverbSettings.enabled
         ? reverb.preDelaySeconds + Math.max(...Array.from(reverb.rooms, room => room.duration))
         : 0;
-      return delay + roomTail;
+      return delay + feedbackTail(player) + roomTail;
     }));
     mediaPauseTimer = setTimeout(() => {
       if (mediaRoute === route && !players.some(isActive)) route.element.pause();

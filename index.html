@@ -383,6 +383,14 @@
         <button class="lowpass-settings-toggle effect-settings-toggle" type="button" aria-expanded="false">Settings</button>
       </div>
       <div class="lowpass-controls effect-controls" hidden>
+        <label class="rate-control"><span>Slope</span>
+          <select class="lowpass-slope">
+            <option value="6">6 dB/octave</option>
+            <option value="12" selected>12 dB/octave</option>
+            <option value="24">24 dB/octave</option>
+            <option value="48">48 dB/octave</option>
+          </select>
+        </label>
         <div class="rate-control">
           <span class="speed-label"><span>Min cutoff</span><input type="text" class="slider-value" value="200 Hz" size="6" inputmode="decimal" enterkeyhint="done" autocomplete="off"></span>
           <input class="lowpass-min" type="range" min="20" max="20000" step="1" value="200">
@@ -636,6 +644,53 @@ function registerTestMixingPlayer() {
   }
 
   registerProcessor('testmixing-file-player', FilePlayer);
+}
+
+function registerLowpassPole() {
+  class LowpassPole extends AudioWorkletProcessor {
+    static get parameterDescriptors() {
+      return [{ name: 'frequency', defaultValue: 1000, minValue: 0, maxValue: sampleRate / 2 }];
+    }
+
+    constructor() {
+      super();
+      this.lastInput = [];
+      this.lastOutput = [];
+      this.disposed = false;
+      this.port.onmessage = () => {
+        this.disposed = true;
+        this.port.close();
+      };
+    }
+
+    process([input], [output], { frequency }) {
+      if (this.disposed) return false;
+      if (!output.length) return true;
+      for (let channel = this.lastInput.length; channel < output.length; channel++) {
+        this.lastInput[channel] = 0;
+        this.lastOutput[channel] = 0;
+      }
+      let feed = 0;
+      for (let index = 0; index < output[0].length; index++) {
+        if (index === 0 || frequency.length > 1) {
+          // Bilinear transform of a one-pole lowpass, prewarped at the cutoff.
+          const cutoff = Math.min(frequency.length === 1 ? frequency[0] : frequency[index], sampleRate * 0.4999);
+          const warped = Math.tan(Math.PI * cutoff / sampleRate);
+          feed = warped / (1 + warped);
+        }
+        for (let channel = 0; channel < output.length; channel++) {
+          const sample = input[channel]?.[index] ?? 0;
+          const filtered = feed * (sample + this.lastInput[channel]) + (1 - 2 * feed) * this.lastOutput[channel];
+          this.lastInput[channel] = sample;
+          this.lastOutput[channel] = filtered;
+          output[channel][index] = filtered;
+        }
+      }
+      return true;
+    }
+  }
+
+  registerProcessor('testmixing-lowpass-pole', LowpassPole);
 }
 function registerSpectralMorph() {
   const size = 1024;
@@ -1143,8 +1198,8 @@ function stopSignalsmith(stretch, time) {
       player.node = null;
       releaseStretch(player);
       releaseReverb(player);
-      releaseDoppler(player);
       releaseLowpass(player);
+      releaseDoppler(player);
       player.bus?.disconnect();
       player.buffer = null;
       player.error.textContent = '';
@@ -1188,8 +1243,8 @@ function stopSignalsmith(stretch, time) {
           player.active = false;
           releaseStretch(player);
           releaseReverb(player);
-          releaseDoppler(player);
           releaseLowpass(player);
+          releaseDoppler(player);
           player.bus.disconnect();
           player.buffer = null;
           pauseMediaWhenIdle();
@@ -1327,6 +1382,7 @@ function stopSignalsmith(stretch, time) {
     const enabled = group.querySelector('.lowpass-enabled');
     const button = group.querySelector('.lowpass-settings-toggle');
     const panel = group.querySelector('.lowpass-controls');
+    const slope = group.querySelector('.lowpass-slope');
     const min = group.querySelector('.lowpass-min');
     const max = group.querySelector('.lowpass-max');
     panel.id = 'lowpass-controls-' + (index + 1);
@@ -1334,6 +1390,7 @@ function stopSignalsmith(stretch, time) {
     enabled.setAttribute('aria-label', 'Enable Lowpass ' + player.name);
     button.setAttribute('aria-label', 'Lowpass settings ' + player.name);
     button.setAttribute('aria-controls', panel.id);
+    slope.setAttribute('aria-label', 'Lowpass slope ' + player.name);
     min.setAttribute('aria-label', 'Min cutoff ' + player.name);
     max.setAttribute('aria-label', 'Max cutoff ' + player.name);
     button.addEventListener('click', () => {
@@ -1349,11 +1406,14 @@ function stopSignalsmith(stretch, time) {
         setSliderReadout(control.parentElement.querySelector('.slider-value'), display);
         control.setAttribute('aria-valuetext', display);
       }
-      player.lowpassSettings = { enabled: enabled.checked, minHz: Number(min.value), maxHz: Number(max.value) };
+      player.lowpassSettings = {
+        enabled: enabled.checked, slope: Number(slope.value), minHz: Number(min.value), maxHz: Number(max.value)
+      };
       if (player.lowpass) updateLowpass(player, gains[index], context.currentTime);
     }
 
     enabled.addEventListener('change', updateControls);
+    slope.addEventListener('change', updateControls);
     min.addEventListener('input', updateControls);
     max.addEventListener('input', updateControls);
     updateControls();
@@ -1366,25 +1426,67 @@ function stopSignalsmith(stretch, time) {
   }
 
   function connectLowpass(player, input, weight) {
-    const settings = player.lowpassSettings;
-    const filter = context.createBiquadFilter();
     const dry = context.createGain();
-    const wet = context.createGain();
     const mix = context.createGain();
-    const cutoff = lowpassCutoff(settings, weight, context.sampleRate);
-    filter.type = 'lowpass';
-    filter.Q.value = -3;
-    filter.frequency.value = cutoff;
-    dry.gain.value = Number(!settings.enabled);
-    wet.gain.value = Number(settings.enabled);
     input.connect(dry).connect(mix);
-    input.connect(filter).connect(wet).connect(mix);
-    player.lowpass = { filter, dry, wet, mix, cutoff, enabled: settings.enabled };
+    player.lowpass = {
+      input, dry, mix, channels: player.buffer.numberOfChannels, paths: new Map(), activeSlope: null, cutoff: null
+    };
+    updateLowpass(player, weight, context.currentTime);
     return mix;
   }
 
+  function makeLowpassPath(effect, slope) {
+    const nodes = [];
+    const frequencies = [];
+    if (slope === 6) {
+      const channels = effect.channels;
+      const pole = new AudioWorkletNode(context, 'testmixing-lowpass-pole', {
+        channelCount: channels, channelCountMode: 'explicit', outputChannelCount: [channels]
+      });
+      nodes.push(pole);
+      frequencies.push(pole.parameters.get('frequency'));
+    } else {
+      const order = slope / 6;
+      for (let stage = 0; stage < order / 2; stage++) {
+        const filter = context.createBiquadFilter();
+        filter.type = 'lowpass';
+        const q = 1 / (2 * Math.cos(Math.PI * (2 * stage + 1) / (2 * order)));
+        // Distribute pole Q across stages so the cascade shares one cutoff.
+        filter.Q.value = slope === 12 ? -3 : 20 * Math.log10(q);
+        nodes.push(filter);
+        frequencies.push(filter.frequency);
+      }
+    }
+    for (const frequency of frequencies) frequency.value = effect.cutoff;
+    const gain = context.createGain();
+    gain.gain.value = 0;
+    let tail = effect.input;
+    for (const node of nodes) tail = tail.connect(node);
+    tail.connect(gain).connect(effect.mix);
+    const path = { nodes, frequencies, gain, timer: null };
+    effect.paths.set(slope, path);
+    return path;
+  }
+
+  function disconnectLowpassPath(effect, slope, path) {
+    clearTimeout(path.timer);
+    effect.input.disconnect(path.nodes[0]);
+    for (const node of path.nodes) {
+      node.disconnect();
+      node.port?.postMessage('dispose');
+    }
+    path.gain.disconnect();
+    effect.paths.delete(slope);
+  }
+
   function releaseLowpass(player) {
-    player.lowpass?.mix.disconnect();
+    const effect = player.lowpass;
+    if (!effect) return;
+    for (const [slope, path] of effect.paths) disconnectLowpassPath(effect, slope, path);
+    effect.input.disconnect(effect.dry);
+    effect.dry.disconnect();
+    effect.mix.disconnect();
     player.lowpass = null;
   }
 
@@ -1392,15 +1494,28 @@ function stopSignalsmith(stretch, time) {
     const effect = player.lowpass;
     const settings = player.lowpassSettings;
     const cutoff = lowpassCutoff(settings, weight, context.sampleRate);
-    if (cutoff !== effect.cutoff && (settings.enabled || effect.enabled)) {
-      effect.filter.frequency.setTargetAtTime(cutoff, time, 0.02);
+    if (cutoff !== effect.cutoff) {
+      for (const path of effect.paths.values()) {
+        for (const frequency of path.frequencies) frequency.setTargetAtTime(cutoff, time, 0.02);
+      }
       effect.cutoff = cutoff;
     }
-    if (settings.enabled !== effect.enabled) {
-      effect.dry.gain.setTargetAtTime(Number(!settings.enabled), time, 0.02);
-      effect.wet.gain.setTargetAtTime(Number(settings.enabled), time, 0.02);
-      effect.enabled = settings.enabled;
+    const slope = settings.enabled ? settings.slope : null;
+    if (slope === effect.activeSlope) return;
+    const previousSlope = effect.activeSlope;
+    const previous = effect.paths.get(previousSlope);
+    if (previous) {
+      previous.gain.gain.setTargetAtTime(0, time, 0.02);
+      previous.timer = setTimeout(() => disconnectLowpassPath(effect, previousSlope, previous), 160);
     }
+    if (slope !== null) {
+      const path = effect.paths.get(slope) || makeLowpassPath(effect, slope);
+      clearTimeout(path.timer);
+      path.timer = null;
+      path.gain.gain.setTargetAtTime(1, time, 0.02);
+    }
+    effect.dry.gain.setTargetAtTime(Number(slope === null), time, 0.02);
+    effect.activeSlope = slope;
   }
 
   function makeRoomImpulse(duration) {
@@ -1878,7 +1993,7 @@ function stopSignalsmith(stretch, time) {
     } else {
       output.connect(context.destination);
     }
-    const source = [registerTestMixingPlayer, registerSpectralMorph]
+    const source = [registerTestMixingPlayer, registerSpectralMorph, registerLowpassPole]
       .map(register => '(' + register.toString() + ')();').join('\n');
     const moduleUrl = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
     worklet = context.audioWorklet.addModule(moduleUrl).then(() => {

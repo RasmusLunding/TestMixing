@@ -151,7 +151,7 @@
     .path-controls { width: min(100%, 26rem); grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
     .path-controls { gap: .4rem .65rem; }
     .path-controls h1 { font-size: 1rem; align-self: center; }
-    .path-controls fieldset, #mixer-error, .mode-control, .morph-settings, #morph-info, .sample-rate { grid-column: 1 / -1; }
+    .path-controls fieldset, #mixer-error, .mode-control, .morph-settings, #morph-info, .sample-rate, .audio-output, #audio-output-error { grid-column: 1 / -1; }
     .path-controls .direction { grid-row: 3; display: flex; flex-wrap: wrap; gap: .25rem .55rem; padding: .3rem .45rem .45rem; font-size: .875rem; }
     .path-controls .trace { grid-row: 2; }
     .path-controls .speed { grid-row: 2; align-self: end; }
@@ -254,6 +254,13 @@
       </ul>
     </div>
     <p class="sample-rate"><span id="audio-sample-rate-label">Audio sample rate</span> <output id="audio-sample-rate" aria-labelledby="audio-sample-rate-label">—</output></p>
+    <label class="trace audio-output">Audio output
+      <select id="audio-output" aria-describedby="audio-output-error">
+        <option value="direct">Direct</option>
+        <option value="stream">Local media stream</option>
+      </select>
+    </label>
+    <p id="audio-output-error" class="error" role="status"></p>
     <p id="mixer-error" class="error" role="status"></p>
   </section>
   <section class="mixer" aria-label="Sound mixer">
@@ -963,6 +970,9 @@ function stopSignalsmith(stretch, time) {
   const mixButton = document.getElementById('start-mix');
   const mixerError = document.getElementById('mixer-error');
   const sampleRateReadout = document.getElementById('audio-sample-rate');
+  const outputMode = document.getElementById('audio-output');
+  const outputError = document.getElementById('audio-output-error');
+  const isSafari = navigator.vendor === 'Apple Computer, Inc.' && /Safari\//.test(navigator.userAgent);
   const modeControl = document.getElementById('mix-mode');
   const morphInfo = document.getElementById('morph-info');
   const morphSettings = document.getElementById('morph-settings');
@@ -973,14 +983,19 @@ function stopSignalsmith(stretch, time) {
   let context;
   const players = [1, 2, 3].map(createPlayer);
   let output;
-  let mediaOutput;
-  let mediaDestination;
+  let mediaRoute;
   let mediaPauseTimer;
   let worklet;
   let morphNodes = [];
   let morphMode = false;
   let mixPoint = centre;
   let gains = [1 / 3, 1 / 3, 1 / 3];
+
+  outputMode.value = isSafari ? 'stream' : 'direct';
+  outputMode.addEventListener('change', () => {
+    outputError.textContent = '';
+    applyAudioOutput();
+  });
 
   function speedAt(position) {
     // Each half spans two decades, from 0.1× to 10×. The centre is pause.
@@ -2003,11 +2018,15 @@ function stopSignalsmith(stretch, time) {
     if (output) return;
     ensureAudioContext();
     output = context.createGain();
-    if (navigator.vendor === 'Apple Computer, Inc.' && /Safari\//.test(navigator.userAgent)) {
-      prepareSafariOutput();
-    } else {
-      output.connect(context.destination);
+    if (isSafari && navigator.audioSession) {
+      try {
+        navigator.audioSession.type = 'playback';
+      } catch {
+        // Audio routing still works in browsers that reject this optional hint.
+      }
     }
+    output.connect(context.destination);
+    applyAudioOutput();
     const source = [registerTestMixingPlayer, registerSpectralMorph, registerLowpassPole]
       .map(register => '(' + register.toString() + ')();').join('\n');
     const moduleUrl = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
@@ -2042,35 +2061,61 @@ function stopSignalsmith(stretch, time) {
     });
   }
 
-  function prepareSafariOutput() {
-    try {
-      // Safari can render Web Audio while its direct speaker output is silent.
-      // Route the mix through a native media element, as a local audio stream.
-      if (navigator.audioSession) navigator.audioSession.type = 'playback';
-      mediaDestination = context.createMediaStreamDestination();
-      mediaOutput = new Audio();
-      mediaOutput.setAttribute('playsinline', '');
-      mediaOutput.srcObject = mediaDestination.stream;
-      output.connect(mediaDestination);
-    } catch {
+  function applyAudioOutput() {
+    if (!output) return;
+    if (outputMode.value === 'direct') {
       useDirectOutput();
+      return;
     }
+    if (mediaRoute) return;
+    let destination;
+    let element;
+    try {
+      destination = context.createMediaStreamDestination();
+      element = new Audio();
+      element.setAttribute('playsinline', '');
+      element.srcObject = destination.stream;
+      output.connect(destination);
+    } catch {
+      if (element) element.srcObject = null;
+      destination?.stream.getTracks().forEach(track => track.stop());
+      reportMediaOutputFailure();
+      return;
+    }
+    output.disconnect(context.destination);
+    mediaRoute = { element, destination };
+    if (players.some(isActive)) playMediaOutput();
   }
 
   function useDirectOutput() {
-    if (mediaDestination) output.disconnect();
-    if (mediaOutput) {
-      mediaOutput.pause();
-      mediaOutput.srcObject = null;
-    }
-    mediaDestination = null;
-    mediaOutput = null;
+    if (!mediaRoute) return;
+    const { element, destination } = mediaRoute;
+    mediaRoute = null;
+    clearTimeout(mediaPauseTimer);
+    output.disconnect(destination);
+    element.pause();
+    element.srcObject = null;
+    destination.stream.getTracks().forEach(track => track.stop());
     output.connect(context.destination);
   }
 
+  function reportMediaOutputFailure() {
+    outputMode.value = 'direct';
+    useDirectOutput();
+    outputError.textContent = 'Local media stream could not start. Switched to Direct.';
+  }
+
+  function playMediaOutput() {
+    const route = mediaRoute;
+    route?.element.play().catch(error => {
+      if (mediaRoute === route && error.name !== 'AbortError') reportMediaOutputFailure();
+    });
+  }
+
   function pauseMediaWhenIdle() {
-    if (!mediaOutput || players.some(isActive)) return;
+    if (!mediaRoute || players.some(isActive)) return;
     clearTimeout(mediaPauseTimer);
+    const route = mediaRoute;
     // Let each player's active effects and the spectral processor finish their tails.
     const tailSeconds = Math.max(0, ...players.map(player => {
       const delay = player.doppler?.wetAmount
@@ -2086,7 +2131,7 @@ function stopSignalsmith(stretch, time) {
       return delay + roomTail;
     }));
     mediaPauseTimer = setTimeout(() => {
-      if (!players.some(isActive)) mediaOutput?.pause();
+      if (mediaRoute === route && !players.some(isActive)) route.element.pause();
     }, 60 + tailSeconds * 1000);
   }
 
@@ -2094,11 +2139,8 @@ function stopSignalsmith(stretch, time) {
     mixerError.textContent = '';
     // Request both from the click handler so Safari sees the user gesture.
     const resume = context.resume();
-    const media = mediaOutput;
     clearTimeout(mediaPauseTimer);
-    if (media) media.play().catch(error => {
-      if (mediaOutput === media && error.name !== 'AbortError') useDirectOutput();
-    });
+    playMediaOutput();
     const requested = [];
     for (const player of selected) {
       if (!player.node || player.active) continue;

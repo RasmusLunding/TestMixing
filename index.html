@@ -109,6 +109,7 @@
   .effect-actions input { flex: none; margin: 0; }
   .effect-actions .loop { min-width: 0; overflow-wrap: anywhere; }
   .player-effects .effect-settings-toggle { min-height: 1.65rem; padding: 0 .3rem; }
+  .doppler-preset { display: block; margin-block-start: .2rem; margin-inline-start: auto; min-height: 1.65rem; padding: 0 .3rem; font-size: .75rem; }
   .effect-controls { display: grid; gap: .3rem; padding-block: .2rem; }
   .effect-controls[hidden] { display: none; }
   .effect-controls .rate-control { width: 100%; }
@@ -387,6 +388,7 @@
         <label class="loop"><input class="doppler-enabled" type="checkbox"> Doppler delay</label>
         <button class="doppler-settings-toggle effect-settings-toggle" type="button" aria-expanded="false">Settings</button>
       </div>
+      <button class="doppler-preset" type="button" title="0–25 ms delay, 25% pitch bend, 50% wet">25 ms preset</button>
       <div class="doppler-controls effect-controls" hidden>
         <div class="rate-control">
           <span class="speed-label"><span>Min delay</span><input type="text" class="slider-value" value="0 ms" size="6" inputmode="decimal" enterkeyhint="done" autocomplete="off"></span>
@@ -1415,10 +1417,12 @@ function stopSignalsmith(stretch, time) {
     bindLowpassControls(player, controls, index);
     const enabled = controls.querySelector('.doppler-enabled');
     const settingsButton = controls.querySelector('.doppler-settings-toggle');
+    const preset = controls.querySelector('.doppler-preset');
     const panel = controls.querySelector('.doppler-controls');
     panel.id = 'doppler-controls-' + (index + 1);
     settingsButton.setAttribute('aria-controls', panel.id);
     settingsButton.setAttribute('aria-label', 'Doppler delay settings ' + player.name);
+    preset.setAttribute('aria-label', 'Apply Doppler 25 ms preset ' + player.name);
     settingsButton.addEventListener('click', () => {
       const open = panel.hidden;
       panel.hidden = !open;
@@ -1451,6 +1455,14 @@ function stopSignalsmith(stretch, time) {
       if (player.doppler) updateDoppler(player, gains[index], context.currentTime);
     }
 
+    preset.addEventListener('click', () => {
+      min.value = 0;
+      max.min = min.value;
+      max.value = 25;
+      pitch.value = 25;
+      wet.value = 50;
+      updateControls();
+    });
     enabled.addEventListener('change', updateControls);
     for (const control of [min, max, pitch, wet]) control.addEventListener('input', updateControls);
     updateControls();

@@ -1426,13 +1426,18 @@ function stopSignalsmith(stretch, time) {
   }
 
   function connectLowpass(player, input, weight) {
+    const settings = player.lowpassSettings;
     const dry = context.createGain();
     const mix = context.createGain();
+    const activeSlope = settings.enabled ? settings.slope : null;
+    dry.gain.value = Number(activeSlope === null);
     input.connect(dry).connect(mix);
-    player.lowpass = {
-      input, dry, mix, channels: player.buffer.numberOfChannels, paths: new Map(), activeSlope: null, cutoff: null
+    const effect = {
+      input, dry, mix, channels: player.buffer.numberOfChannels, paths: new Map(), activeSlope,
+      switchAt: -Infinity, cutoff: lowpassCutoff(settings, weight, context.sampleRate)
     };
-    updateLowpass(player, weight, context.currentTime);
+    player.lowpass = effect;
+    if (activeSlope !== null) makeLowpassPath(effect, activeSlope).gain.gain.value = 1;
     return mix;
   }
 
@@ -1502,19 +1507,29 @@ function stopSignalsmith(stretch, time) {
     }
     const slope = settings.enabled ? settings.slope : null;
     if (slope === effect.activeSlope) return;
-    const previousSlope = effect.activeSlope;
-    const previous = effect.paths.get(previousSlope);
-    if (previous) {
-      previous.gain.gain.setTargetAtTime(0, time, 0.02);
-      previous.timer = setTimeout(() => disconnectLowpassPath(effect, previousSlope, previous), 160);
+    if (slope !== null && !effect.paths.has(slope)) makeLowpassPath(effect, slope);
+    if (time >= effect.switchAt) {
+      // Switch at zero level so the dry and phase-shifted signals never overlap.
+      const fade = 0.004;
+      const level = Math.min(1, (time - effect.switchAt) / fade);
+      const gate = effect.mix.gain;
+      gate.cancelScheduledValues(time);
+      gate.setValueAtTime(level, time);
+      effect.switchAt = time + fade;
+      gate.linearRampToValueAtTime(0, effect.switchAt);
+      gate.linearRampToValueAtTime(1, effect.switchAt + fade);
     }
-    if (slope !== null) {
-      const path = effect.paths.get(slope) || makeLowpassPath(effect, slope);
+    // A second selection during the fade-out replaces the pending route.
+    const switchAt = effect.switchAt;
+    effect.dry.gain.cancelScheduledValues(switchAt);
+    effect.dry.gain.setValueAtTime(Number(slope === null), switchAt);
+    for (const [pathSlope, path] of effect.paths) {
       clearTimeout(path.timer);
-      path.timer = null;
-      path.gain.gain.setTargetAtTime(1, time, 0.02);
+      path.gain.gain.cancelScheduledValues(switchAt);
+      path.gain.gain.setValueAtTime(Number(pathSlope === slope), switchAt);
+      path.timer = pathSlope === slope ? null
+        : setTimeout(() => disconnectLowpassPath(effect, pathSlope, path), 100);
     }
-    effect.dry.gain.setTargetAtTime(Number(slope === null), time, 0.02);
     effect.activeSlope = slope;
   }
 

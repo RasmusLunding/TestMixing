@@ -1352,8 +1352,8 @@ function stopSignalsmith(stretch, time) {
       player.node?.port.close();
       player.node = null;
       releaseStretch(player);
-      releaseReverb(player);
       releaseFeedbackDelay(player);
+      releaseReverb(player);
       releaseLowpass(player);
       releaseDoppler(player);
       player.bus?.disconnect();
@@ -1398,8 +1398,8 @@ function stopSignalsmith(stretch, time) {
           player.node = null;
           player.active = false;
           releaseStretch(player);
-          releaseReverb(player);
           releaseFeedbackDelay(player);
+          releaseReverb(player);
           releaseLowpass(player);
           releaseDoppler(player);
           player.bus.disconnect();
@@ -1415,8 +1415,8 @@ function stopSignalsmith(stretch, time) {
         const weight = gains[number - 1];
         const delayed = connectDoppler(player, weight);
         const filtered = connectLowpass(player, delayed, weight);
-        const echoed = connectFeedbackDelay(player, filtered);
-        const mixSource = connectReverb(player, echoed, weight);
+        const mixSource = connectReverb(player, filtered, weight);
+        prepareFeedbackDelay(player, filtered);
         mixSource.connect(player.gain);
         morphPairs.forEach(([first, second], index) => {
           if (number - 1 === first) mixSource.connect(morphNodes[index], 0, 0);
@@ -1748,16 +1748,15 @@ function stopSignalsmith(stretch, time) {
     updateControls();
   }
 
-  function connectFeedbackDelay(player, input) {
-    const dry = context.createGain();
-    const mix = context.createGain();
-    input.connect(dry).connect(mix);
-    player.feedbackDelay = { input, dry, mix, path: null };
+  function prepareFeedbackDelay(player, input) {
+    const { dry, preDelay } = player.reverb;
+    player.feedbackDelay = { input, destinations: [dry, preDelay], path: null };
     if (player.feedbackSettings.enabled) updateFeedbackDelay(player);
-    return mix;
   }
 
   function makeFeedbackPath(effect, seconds) {
+    const dry = context.createGain();
+    const mix = context.createGain();
     const stereoIn = context.createGain();
     stereoIn.channelCount = 2;
     stereoIn.channelCountMode = 'explicit';
@@ -1772,9 +1771,10 @@ function stopSignalsmith(stretch, time) {
     const repeats = context.createChannelSplitter(2);
     const wet = context.createGain();
     wet.gain.value = 0;
+    effect.input.connect(dry).connect(mix);
     effect.input.connect(stereoIn).connect(leftRight);
     effect.input.connect(pingIn);
-    merge.connect(gate).connect(wet).connect(effect.mix);
+    merge.connect(gate).connect(wet).connect(mix);
     gate.connect(repeats);
     const channels = [0, 1].map(index => {
       const delay = context.createDelay(2);
@@ -1796,28 +1796,33 @@ function stopSignalsmith(stretch, time) {
     // Feed the first ping to the left, then let the feedback cross to the other side.
     pingIn.connect(channels[0].delay);
     channels.forEach(({ other }, index) => other.connect(channels[1 - index].delay));
-    return { stereoIn, pingIn, channels, wet, gate, seconds, switchAt: -Infinity, timer: null,
-      nodes: [stereoIn, pingIn, leftRight, merge, gate, repeats, wet,
+    for (const destination of effect.destinations) {
+      effect.input.disconnect(destination);
+      mix.connect(destination);
+    }
+    return { dry, stereoIn, pingIn, channels, wet, gate, seconds, switchAt: -Infinity, timer: null,
+      nodes: [dry, mix, stereoIn, pingIn, leftRight, merge, gate, repeats, wet,
         ...channels.flatMap(({ delay, filter, same, other }) => [delay, filter, same, other])] };
   }
 
-  function disconnectFeedbackPath(effect) {
+  function disconnectFeedbackPath(effect, restoreBypass = false) {
     const path = effect.path;
     if (!path) return;
     clearTimeout(path.timer);
+    effect.input.disconnect(path.dry);
     effect.input.disconnect(path.stereoIn);
     effect.input.disconnect(path.pingIn);
     for (const node of path.nodes) node.disconnect();
     effect.path = null;
+    if (restoreBypass) {
+      for (const destination of effect.destinations) effect.input.connect(destination);
+    }
   }
 
   function releaseFeedbackDelay(player) {
     const effect = player.feedbackDelay;
     if (!effect) return;
     disconnectFeedbackPath(effect);
-    effect.input.disconnect(effect.dry);
-    effect.dry.disconnect();
-    effect.mix.disconnect();
     player.feedbackDelay = null;
   }
 
@@ -1825,12 +1830,12 @@ function stopSignalsmith(stretch, time) {
     const effect = player.feedbackDelay;
     const settings = player.feedbackSettings;
     const time = context.currentTime;
-    effect.dry.gain.setTargetAtTime(settings.enabled ? 1 - settings.wet : 1, time, 0.015);
     if (!settings.enabled) {
       const path = effect.path;
       if (path && path.timer === null) {
+        path.dry.gain.setTargetAtTime(1, time, 0.015);
         path.wet.gain.setTargetAtTime(0, time, 0.015);
-        path.timer = setTimeout(() => disconnectFeedbackPath(effect), 100);
+        path.timer = setTimeout(() => disconnectFeedbackPath(effect, true), 100);
       }
       return;
     }
@@ -1839,6 +1844,7 @@ function stopSignalsmith(stretch, time) {
     const path = effect.path ??= makeFeedbackPath(effect, settings.seconds);
     clearTimeout(path.timer);
     path.timer = null;
+    path.dry.gain.setTargetAtTime(1 - settings.wet, time, 0.015);
     if (path.seconds !== settings.seconds) {
       const switchAt = scheduleQuietSwitch(path, path.gate.gain, time);
       for (const { delay } of path.channels) {

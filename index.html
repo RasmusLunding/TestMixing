@@ -104,6 +104,7 @@
   .effect-controls { display: grid; gap: .3rem; padding-block: .2rem; }
   .effect-controls[hidden] { display: none; }
   .effect-controls .rate-control { width: 100%; }
+  .lowpass .slider-value { width: 9ch; }
   .effect-controls select { min-height: 1.75rem; padding: 0 .15rem; width: 100%; }
   .pitch select { min-height: 1.65rem; padding: 0 .25rem; max-width: 100%; }
   .file-name { font-size: .8rem; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -373,6 +374,22 @@
         <div class="rate-control">
           <span class="speed-label"><span>Wet mix</span><input type="text" class="slider-value" value="50%" size="6" inputmode="decimal" enterkeyhint="done" autocomplete="off"></span>
           <input class="doppler-wet" type="range" min="0" max="100" step="1" value="50">
+        </div>
+      </div>
+    </div>
+    <div class="lowpass" role="group">
+      <div class="effect-actions">
+        <label class="loop"><input class="lowpass-enabled" type="checkbox"> Lowpass</label>
+        <button class="lowpass-settings-toggle effect-settings-toggle" type="button" aria-expanded="false">Settings</button>
+      </div>
+      <div class="lowpass-controls effect-controls" hidden>
+        <div class="rate-control">
+          <span class="speed-label"><span>Min cutoff</span><input type="text" class="slider-value" value="200 Hz" size="6" inputmode="decimal" enterkeyhint="done" autocomplete="off"></span>
+          <input class="lowpass-min" type="range" min="20" max="20000" step="1" value="200">
+        </div>
+        <div class="rate-control">
+          <span class="speed-label"><span>Max cutoff</span><input type="text" class="slider-value" value="20000 Hz" size="6" inputmode="decimal" enterkeyhint="done" autocomplete="off"></span>
+          <input class="lowpass-max" type="range" min="200" max="20000" step="1" value="20000">
         </div>
       </div>
     </div>
@@ -925,7 +942,7 @@ function stopSignalsmith(stretch, time) {
     const entered = text.trim().replace(/^−/, '-');
     const isSamples = windowUnit && (/samples?$/i.test(entered) || (windowUnit === 'samples' && !/[a-z]$/i.test(entered)));
     const normalized = isSamples ? entered.replace(/(?<=\d)[,.\s](?=\d{3}\b)/g, '') : entered;
-    const match = normalized.match(/^([+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+))\s*(%|×|x|db|ms|s|samples?)?$/i);
+    const match = normalized.match(/^([+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+))\s*(%|×|x|db|ms|s|samples?|khz|hz)?$/i);
     if (!match) return NaN;
     const number = Number(match[1].replace(',', '.'));
     const unit = match[2]?.toLowerCase();
@@ -938,6 +955,11 @@ function stopSignalsmith(stretch, time) {
       if (isSamples) return context ? number * 1000 / context.sampleRate : NaN;
       return !unit || unit === 'ms' ? number : NaN;
     }
+    if (slider.matches('.lowpass-min, .lowpass-max')) {
+      if (unit === 'khz') return number * 1000;
+      return !unit || unit === 'hz' ? number : NaN;
+    }
+    if (unit === 'hz' || unit === 'khz') return NaN;
     if (slider.name === 'bandLimit') return number / morphMaxBoost;
     if (slider.closest('.morph-parameter-control')) return number / 100;
     return number;
@@ -1122,6 +1144,7 @@ function stopSignalsmith(stretch, time) {
       releaseStretch(player);
       releaseReverb(player);
       releaseDoppler(player);
+      releaseLowpass(player);
       player.bus?.disconnect();
       player.buffer = null;
       player.error.textContent = '';
@@ -1166,6 +1189,7 @@ function stopSignalsmith(stretch, time) {
           releaseStretch(player);
           releaseReverb(player);
           releaseDoppler(player);
+          releaseLowpass(player);
           player.bus.disconnect();
           player.buffer = null;
           pauseMediaWhenIdle();
@@ -1177,7 +1201,9 @@ function stopSignalsmith(stretch, time) {
         node.port.postMessage({ type: 'buffer', channels }, channels.map(channel => channel.buffer));
         sendSettings(player);
         const weight = gains[number - 1];
-        const mixSource = connectReverb(player, connectDoppler(player, weight), weight);
+        const delayed = connectDoppler(player, weight);
+        const filtered = connectLowpass(player, delayed, weight);
+        const mixSource = connectReverb(player, filtered, weight);
         mixSource.connect(player.gain);
         morphPairs.forEach(([first, second], index) => {
           if (number - 1 === first) mixSource.connect(morphNodes[index], 0, 0);
@@ -1207,6 +1233,7 @@ function stopSignalsmith(stretch, time) {
     const controls = template.content.firstElementChild.cloneNode(true);
     controls.querySelector('.doppler').setAttribute('aria-label', 'Doppler delay ' + player.name);
     bindReverbControls(player, controls, index);
+    bindLowpassControls(player, controls, index);
     const enabled = controls.querySelector('.doppler-enabled');
     const settingsButton = controls.querySelector('.doppler-settings-toggle');
     const panel = controls.querySelector('.doppler-controls');
@@ -1293,6 +1320,87 @@ function stopSignalsmith(stretch, time) {
     for (const control of [enabled, room]) control.addEventListener('change', updateControls);
     for (const control of [preDelay, damping, maxWet]) control.addEventListener('input', updateControls);
     updateControls();
+  }
+
+  function bindLowpassControls(player, controls, index) {
+    const group = controls.querySelector('.lowpass');
+    const enabled = group.querySelector('.lowpass-enabled');
+    const button = group.querySelector('.lowpass-settings-toggle');
+    const panel = group.querySelector('.lowpass-controls');
+    const min = group.querySelector('.lowpass-min');
+    const max = group.querySelector('.lowpass-max');
+    panel.id = 'lowpass-controls-' + (index + 1);
+    group.setAttribute('aria-label', 'Lowpass ' + player.name);
+    enabled.setAttribute('aria-label', 'Enable Lowpass ' + player.name);
+    button.setAttribute('aria-label', 'Lowpass settings ' + player.name);
+    button.setAttribute('aria-controls', panel.id);
+    min.setAttribute('aria-label', 'Min cutoff ' + player.name);
+    max.setAttribute('aria-label', 'Max cutoff ' + player.name);
+    button.addEventListener('click', () => {
+      panel.hidden = !panel.hidden;
+      button.setAttribute('aria-expanded', String(!panel.hidden));
+    });
+
+    function updateControls() {
+      min.max = max.value;
+      max.min = min.value;
+      for (const control of [min, max]) {
+        const display = control.value + ' Hz';
+        setSliderReadout(control.parentElement.querySelector('.slider-value'), display);
+        control.setAttribute('aria-valuetext', display);
+      }
+      player.lowpassSettings = { enabled: enabled.checked, minHz: Number(min.value), maxHz: Number(max.value) };
+      if (player.lowpass) updateLowpass(player, gains[index], context.currentTime);
+    }
+
+    enabled.addEventListener('change', updateControls);
+    min.addEventListener('input', updateControls);
+    max.addEventListener('input', updateControls);
+    updateControls();
+  }
+
+  function lowpassCutoff({ minHz, maxHz }, weight, sampleRate) {
+    const max = Math.min(maxHz, sampleRate / 2);
+    const min = Math.min(minHz, max);
+    return min * (max / min) ** weight;
+  }
+
+  function connectLowpass(player, input, weight) {
+    const settings = player.lowpassSettings;
+    const filter = context.createBiquadFilter();
+    const dry = context.createGain();
+    const wet = context.createGain();
+    const mix = context.createGain();
+    const cutoff = lowpassCutoff(settings, weight, context.sampleRate);
+    filter.type = 'lowpass';
+    filter.Q.value = -3;
+    filter.frequency.value = cutoff;
+    dry.gain.value = Number(!settings.enabled);
+    wet.gain.value = Number(settings.enabled);
+    input.connect(dry).connect(mix);
+    input.connect(filter).connect(wet).connect(mix);
+    player.lowpass = { filter, dry, wet, mix, cutoff, enabled: settings.enabled };
+    return mix;
+  }
+
+  function releaseLowpass(player) {
+    player.lowpass?.mix.disconnect();
+    player.lowpass = null;
+  }
+
+  function updateLowpass(player, weight, time) {
+    const effect = player.lowpass;
+    const settings = player.lowpassSettings;
+    const cutoff = lowpassCutoff(settings, weight, context.sampleRate);
+    if (cutoff !== effect.cutoff && (settings.enabled || effect.enabled)) {
+      effect.filter.frequency.setTargetAtTime(cutoff, time, 0.02);
+      effect.cutoff = cutoff;
+    }
+    if (settings.enabled !== effect.enabled) {
+      effect.dry.gain.setTargetAtTime(Number(!settings.enabled), time, 0.02);
+      effect.wet.gain.setTargetAtTime(Number(settings.enabled), time, 0.02);
+      effect.enabled = settings.enabled;
+    }
   }
 
   function makeRoomImpulse(duration) {
@@ -2016,6 +2124,7 @@ function stopSignalsmith(stretch, time) {
     players.forEach((player, index) => {
       player.gain.gain.setTargetAtTime(morphMode ? 0 : gains[index], time, 0.015);
       if (player.doppler) updateDoppler(player, gains[index], time);
+      if (player.lowpass) updateLowpass(player, gains[index], time);
       if (player.reverb) updateReverb(player, gains[index], time);
     });
     if (!morphMode || !morphNodes.length) {

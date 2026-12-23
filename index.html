@@ -69,6 +69,14 @@
   #morph-limits + .slider-value { width: 100%; }
   .sample-rate { margin: 0; font-size: .875rem; }
   .sample-rate output { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .performance-monitor { font-size: .875rem; min-width: 0; }
+  .performance-monitor summary { cursor: pointer; }
+  .performance-monitor dl {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .25rem .5rem; margin: .45rem 0;
+  }
+  .performance-monitor dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+  .performance-monitor p { margin: .35rem 0; font-size: .75rem; }
+  .performance-monitor button { min-height: 2rem; padding: .2rem .55rem; }
   .player-meta { display: grid; grid-template-columns: minmax(0, 1fr); gap: .1rem; width: 100%; }
   .player-actions { justify-content: center; }
   .player-name { font-weight: 650; }
@@ -151,7 +159,7 @@
     .path-controls { width: min(100%, 26rem); grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
     .path-controls { gap: .4rem .65rem; }
     .path-controls h1 { font-size: 1rem; align-self: center; }
-    .path-controls fieldset, #mixer-error, .mode-control, .morph-settings, #morph-info, .sample-rate, .audio-output, #audio-output-error { grid-column: 1 / -1; }
+    .path-controls fieldset, #mixer-error, .mode-control, .morph-settings, #morph-info, .sample-rate, .audio-output, #audio-output-error, .performance-monitor { grid-column: 1 / -1; }
     .path-controls .direction { grid-row: 3; display: flex; flex-wrap: wrap; gap: .25rem .55rem; padding: .3rem .45rem .45rem; font-size: .875rem; }
     .path-controls .trace { grid-row: 2; }
     .path-controls .speed { grid-row: 2; align-self: end; }
@@ -261,6 +269,17 @@
       </select>
     </label>
     <p id="audio-output-error" class="error" role="status"></p>
+    <details id="performance-monitor" class="performance-monitor">
+      <summary>Performance monitor</summary>
+      <dl>
+        <dt>Render gaps ≥30 ms</dt><dd><output id="render-gap-count" aria-live="off">—</output></dd>
+        <dt>Longest render gap</dt><dd><output id="render-gap-peak" aria-live="off">—</output></dd>
+        <dt>Output underruns</dt><dd><output id="output-underruns" aria-live="off">—</output></dd>
+      </dl>
+      <p id="performance-status" role="status">Start playback to measure.</p>
+      <p>Render gaps are timing warnings. Underrun counts depend on browser support and cover Direct output only.</p>
+      <button id="performance-reset" type="button">Reset</button>
+    </details>
     <p id="mixer-error" class="error" role="status"></p>
   </section>
   <section class="mixer" aria-label="Sound mixer">
@@ -606,7 +625,10 @@ function registerTestMixingPlayer() {
         this.position = direction < 0 ? this.length - 1 : 0;
         this.waitingForDirection = false;
       }
-      const stretch = this.preserve && Math.abs(rate) !== 1;
+      const speed = Math.abs(rate);
+      const stretch = this.preserve && speed !== 1;
+      const direct = rate === 1 && Number.isInteger(this.position) && this.position >= 0 && this.position < this.length;
+      if (!stretch) this.grainIndex = undefined;
       for (let index = 0; index < output[0].length; index++) {
         if (rate === 0) {
           // Pause holds the exact position and fades the last sample to zero.
@@ -622,10 +644,9 @@ function registerTestMixingPlayer() {
           break;
         }
         if (stretch) this.advanceGrain(direction);
-        else this.grainIndex = undefined;
         this.envelope = Math.min(1, this.envelope + 1 / 64);
         const remaining = rate < 0 ? this.position + 1 : this.length - this.position;
-        const tail = this.loop ? 1 : Math.min(1, remaining / Math.abs(rate) / 64);
+        const tail = this.loop ? 1 : Math.min(1, remaining / speed / 64);
         const level = Math.min(this.envelope, tail);
         this.lastOutput ??= new Float32Array(output.length);
         for (let channel = 0; channel < output.length; channel++) {
@@ -636,6 +657,8 @@ function registerTestMixingPlayer() {
             const a = this.sample(channel, this.previousGrain + this.hop * direction + offset);
             const b = this.sample(channel, this.grain + offset);
             value = a + (b - a) * blend;
+          } else if (direct) {
+            value = this.channels[channel][this.position];
           } else {
             value = this.varispeed(channel, rate);
           }
@@ -644,7 +667,7 @@ function registerTestMixingPlayer() {
         }
         if (stretch) this.grainIndex++;
         this.position += rate;
-        if (this.loop) this.position = this.wrap(this.position);
+        if (this.loop && (!direct || this.position >= this.length)) this.position = this.wrap(this.position);
       }
       return true;
     }
@@ -698,6 +721,53 @@ function registerLowpassPole() {
   }
 
   registerProcessor('testmixing-lowpass-pole', LowpassPole);
+}
+
+function registerRenderMonitor() {
+  class RenderMonitor extends AudioWorkletProcessor {
+    constructor() {
+      super();
+      this.active = false;
+      this.revision = 0;
+      this.gaps = 0;
+      this.peak = 0;
+      const clock = globalThis.performance;
+      this.now = clock?.now ? () => clock.now() : Date.now;
+      this.port.onmessage = ({ data: { active, revision } }) => {
+        if (revision !== this.revision) {
+          this.revision = revision;
+          this.gaps = 0;
+          this.peak = 0;
+        }
+        this.active = active;
+        this.previousTime = undefined;
+        this.nextReport = currentFrame + sampleRate / 4;
+        if (!active) this.report();
+      };
+    }
+
+    report() {
+      this.port.postMessage({ revision: this.revision, gaps: this.gaps, peak: this.peak });
+    }
+
+    process() {
+      if (!this.active) return true;
+      const now = this.now();
+      if (this.previousTime !== undefined) {
+        const gap = now - this.previousTime;
+        if (gap >= 30) this.gaps++;
+        if (gap > this.peak) this.peak = gap;
+      }
+      this.previousTime = now;
+      if (currentFrame >= this.nextReport) {
+        this.report();
+        this.nextReport = currentFrame + sampleRate / 4;
+      }
+      return true;
+    }
+  }
+
+  registerProcessor('testmixing-render-monitor', RenderMonitor);
 }
 function registerSpectralMorph() {
   const size = 1024;
@@ -972,6 +1042,11 @@ function stopSignalsmith(stretch, time) {
   const sampleRateReadout = document.getElementById('audio-sample-rate');
   const outputMode = document.getElementById('audio-output');
   const outputError = document.getElementById('audio-output-error');
+  const performancePanel = document.getElementById('performance-monitor');
+  const renderGapCount = document.getElementById('render-gap-count');
+  const renderGapPeak = document.getElementById('render-gap-peak');
+  const outputUnderruns = document.getElementById('output-underruns');
+  const performanceStatus = document.getElementById('performance-status');
   const isSafari = navigator.vendor === 'Apple Computer, Inc.' && /Safari\//.test(navigator.userAgent);
   const modeControl = document.getElementById('mix-mode');
   const morphInfo = document.getElementById('morph-info');
@@ -986,6 +1061,13 @@ function stopSignalsmith(stretch, time) {
   let mediaRoute;
   let mediaPauseTimer;
   let worklet;
+  let workletsReady = false;
+  let renderMonitor;
+  let renderMonitorFailed = false;
+  let measuring = false;
+  let monitorRevision = 0;
+  let underrunCount = 0;
+  let previousUnderruns;
   let morphNodes = [];
   let morphMode = false;
   let mixPoint = centre;
@@ -993,7 +1075,19 @@ function stopSignalsmith(stretch, time) {
 
   outputMode.addEventListener('change', () => {
     outputError.textContent = '';
+    updateOutputUnderruns();
     applyAudioOutput();
+    updateOutputUnderruns();
+  });
+  performancePanel.addEventListener('toggle', syncPerformanceMonitor);
+  document.getElementById('performance-reset').addEventListener('click', () => {
+    monitorRevision++;
+    underrunCount = 0;
+    previousUnderruns = undefined;
+    renderGapCount.value = renderMonitor ? '0' : '—';
+    renderGapPeak.value = '—';
+    renderMonitor?.port.postMessage({ active: measuring, revision: monitorRevision });
+    updateOutputUnderruns();
   });
 
   function speedAt(position) {
@@ -1894,6 +1988,7 @@ function stopSignalsmith(stretch, time) {
       player.play.setAttribute('aria-label', (playing ? 'Stop ' : 'Play ') + player.name);
       player.play.querySelector('path').setAttribute('d', playing ? 'M5 5h14v14H5z' : 'M6 3l15 9-15 9z');
     }
+    syncPerformanceMonitor();
   }
 
   function sendSettings(player) {
@@ -2009,6 +2104,7 @@ function stopSignalsmith(stretch, time) {
     const AudioContext = window.AudioContext || window.webkitAudioContext;
     if (!AudioContext || !window.AudioWorkletNode) throw new Error('AudioWorklet is unavailable.');
     context = new AudioContext();
+    context.addEventListener('statechange', syncPerformanceMonitor);
     sampleRateReadout.value = (context.sampleRate / 1000).toLocaleString(undefined, { maximumFractionDigits: 3 }) + ' kHz';
     players.forEach(player => player.updateFftReadouts());
   }
@@ -2026,7 +2122,7 @@ function stopSignalsmith(stretch, time) {
     }
     output.connect(context.destination);
     applyAudioOutput();
-    const source = [registerTestMixingPlayer, registerSpectralMorph, registerLowpassPole]
+    const source = [registerTestMixingPlayer, registerSpectralMorph, registerLowpassPole, registerRenderMonitor]
       .map(register => '(' + register.toString() + ')();').join('\n');
     const moduleUrl = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
     worklet = context.audioWorklet.addModule(moduleUrl).then(() => {
@@ -2052,6 +2148,8 @@ function stopSignalsmith(stretch, time) {
       morphNodes.forEach(node => node.parameters.get('enabled').value = Number(morphMode));
       for (const control of morphAdjustments) applyMorphAdjustment(control);
       updateMixRouting();
+      workletsReady = true;
+      syncPerformanceMonitor();
     }).finally(() => URL.revokeObjectURL(moduleUrl));
     players.forEach((player, index) => {
       player.gain = context.createGain();
@@ -2102,6 +2200,60 @@ function stopSignalsmith(stretch, time) {
     outputMode.value = 'direct';
     useDirectOutput();
     outputError.textContent = 'Local media stream could not start. Switched to Direct.';
+    updateOutputUnderruns();
+  }
+
+  function updateOutputUnderruns() {
+    const current = mediaRoute ? undefined : context?.playbackStats?.underrunEvents;
+    if (Number.isFinite(current) && previousUnderruns !== undefined) {
+      underrunCount += Math.max(0, current - previousUnderruns);
+    }
+    previousUnderruns = measuring && Number.isFinite(current) ? current : undefined;
+    if (performancePanel.open) {
+      const display = Number.isFinite(current) ? String(underrunCount) : context ? 'Unavailable' : '—';
+      if (outputUnderruns.value !== display) outputUnderruns.value = display;
+    }
+  }
+
+  function syncPerformanceMonitor() {
+    const shouldMeasure = performancePanel.open && context?.state === 'running' && players.some(isActive);
+    if (shouldMeasure && workletsReady && !renderMonitor && !renderMonitorFailed) {
+      try {
+        // A sink with no output observes the mix without inserting a node in the playback path.
+        renderMonitor = new AudioWorkletNode(context, 'testmixing-render-monitor', {
+          numberOfInputs: 1, numberOfOutputs: 0
+        });
+        output.connect(renderMonitor);
+        renderMonitor.port.onmessage = ({ data }) => {
+          if (data.revision !== monitorRevision) return;
+          const count = String(data.gaps);
+          const peak = data.peak ? Math.round(data.peak) + ' ms' : '—';
+          if (renderGapCount.value !== count) renderGapCount.value = count;
+          if (renderGapPeak.value !== peak) renderGapPeak.value = peak;
+          updateOutputUnderruns();
+        };
+        renderMonitor.addEventListener('processorerror', () => {
+          renderMonitorFailed = true;
+          output.disconnect(renderMonitor);
+          renderMonitor.port.close();
+          renderMonitor = null;
+          syncPerformanceMonitor();
+        });
+      } catch {
+        renderMonitorFailed = true;
+        renderMonitor = null;
+      }
+    }
+    const active = Boolean(shouldMeasure && workletsReady);
+    if (measuring !== active) {
+      measuring = active;
+      renderMonitor?.port.postMessage({ active, revision: monitorRevision });
+    }
+    if (performancePanel.open) {
+      performanceStatus.textContent = renderMonitorFailed ? 'Render timing unavailable.'
+        : measuring ? 'Measuring during playback.' : 'Start playback to measure.';
+    }
+    updateOutputUnderruns();
   }
 
   function playMediaOutput() {

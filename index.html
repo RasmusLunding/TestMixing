@@ -293,7 +293,7 @@
       <input type="text" class="slider-value trim-value" value="0 dB" size="6" inputmode="decimal" enterkeyhint="done" autocomplete="off">
     </div>
     <div class="rate-control">
-      <span class="speed-label"><span>Tape speed mode</span><input type="text" class="slider-value rate-value" value="1.0×" size="6" inputmode="decimal" enterkeyhint="done" autocomplete="off"></span>
+      <span class="speed-label"><span>Tape speed</span><input type="text" class="slider-value rate-value" value="1.0×" size="6" inputmode="decimal" enterkeyhint="done" autocomplete="off"></span>
       <input class="rate" type="range" min="-101" max="101" step="1" value="51">
     </div>
     <label class="loop pitch"><span>Pitch/Stretch mode</span>
@@ -1096,7 +1096,7 @@ function stopSignalsmith(stretch, time) {
     load.addEventListener('click', () => player.file.click());
     player.loop.setAttribute('aria-label', 'Loop ' + name);
     player.trim.setAttribute('aria-label', 'Gain ' + name);
-    player.rate.setAttribute('aria-label', 'Tape speed mode ' + name);
+    player.rate.setAttribute('aria-label', 'Tape speed ' + name);
     player.pitch.setAttribute('aria-label', 'Pitch/Stretch mode ' + name);
     player.pitchOffset.setAttribute('aria-label', 'Signalsmith Pitch ' + name);
     const effectControls = createEffectControls(player, number - 1);

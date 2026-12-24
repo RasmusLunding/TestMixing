@@ -113,7 +113,7 @@
   .effect-controls { display: grid; gap: .3rem; padding-block: .2rem; }
   .effect-controls[hidden] { display: none; }
   .effect-controls .rate-control { width: 100%; }
-  :is(.lowpass, .feedback-delay) .slider-value { width: 9ch; }
+  .lowpass .slider-value { width: 9ch; }
   .effect-controls select { min-height: 1.75rem; padding: 0 .15rem; width: 100%; }
   .pitch select { min-height: 1.65rem; padding: 0 .25rem; max-width: 100%; }
   .file-name { font-size: .8rem; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -160,7 +160,7 @@
     .path-controls { width: min(100%, 26rem); grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
     .path-controls { gap: .4rem .65rem; }
     .path-controls h1 { font-size: 1rem; align-self: center; }
-    .path-controls fieldset, #mixer-error, .mode-control, .morph-settings, #morph-info, .sample-rate, .audio-output, #audio-output-error, .playback-test, .performance-monitor { grid-column: 1 / -1; }
+    .path-controls fieldset, #mixer-error, .mode-control, .morph-settings, #morph-info, .sample-rate, .audio-output, #audio-output-error, .performance-monitor { grid-column: 1 / -1; }
     .path-controls .direction { grid-row: 3; display: flex; flex-wrap: wrap; gap: .25rem .55rem; padding: .3rem .45rem .45rem; font-size: .875rem; }
     .path-controls .trace { grid-row: 2; }
     .path-controls .speed { grid-row: 2; align-self: end; }
@@ -270,12 +270,6 @@
       </select>
     </label>
     <p id="audio-output-error" class="error" role="status"></p>
-    <label class="trace playback-test">Playback test
-      <select id="playback-test">
-        <option value="normal">Normal playback</option>
-        <option value="native">Native 1.0× (Direct)</option>
-      </select>
-    </label>
     <details id="performance-monitor" class="performance-monitor">
       <summary>Performance monitor</summary>
       <dl>
@@ -436,31 +430,6 @@
           <span class="speed-label"><span>Max cutoff</span><input type="text" class="slider-value" value="20000 Hz" size="6" inputmode="decimal" enterkeyhint="done" autocomplete="off"></span>
           <input class="lowpass-max" type="range" min="200" max="20000" step="1" value="20000">
         </div>
-      </div>
-    </div>
-    <div class="feedback-delay" role="group">
-      <div class="effect-actions">
-        <label class="loop"><input class="feedback-delay-enabled" type="checkbox"> Feedback delay</label>
-        <button class="feedback-delay-toggle effect-settings-toggle" type="button" aria-expanded="false">Settings</button>
-      </div>
-      <div class="feedback-delay-controls effect-controls" hidden>
-        <div class="rate-control">
-          <span class="speed-label"><span>Delay time</span><input type="text" class="slider-value" value="350 ms" size="6" inputmode="decimal" enterkeyhint="done" autocomplete="off"></span>
-          <input class="feedback-time" type="range" min="10" max="2000" step="1" value="350">
-        </div>
-        <div class="rate-control">
-          <span class="speed-label"><span>Feedback</span><input type="text" class="slider-value" value="35%" size="6" inputmode="decimal" enterkeyhint="done" autocomplete="off"></span>
-          <input class="feedback-amount" type="range" min="0" max="90" step="1" value="35">
-        </div>
-        <div class="rate-control">
-          <span class="speed-label"><span>Lowpass cutoff</span><input type="text" class="slider-value" value="4000 Hz" size="6" inputmode="decimal" enterkeyhint="done" autocomplete="off"></span>
-          <input class="feedback-cutoff" type="range" min="100" max="20000" step="1" value="4000">
-        </div>
-        <div class="rate-control">
-          <span class="speed-label"><span>Wet mix</span><input type="text" class="slider-value" value="25%" size="6" inputmode="decimal" enterkeyhint="done" autocomplete="off"></span>
-          <input class="feedback-wet" type="range" min="0" max="100" step="1" value="25">
-        </div>
-        <label class="loop"><input class="feedback-pingpong" type="checkbox"> Ping-pong</label>
       </div>
     </div>
   </div>
@@ -1078,7 +1047,6 @@ function stopSignalsmith(stretch, time) {
   const sampleRateReadout = document.getElementById('audio-sample-rate');
   const outputMode = document.getElementById('audio-output');
   const outputError = document.getElementById('audio-output-error');
-  const playbackTest = document.getElementById('playback-test');
   const performancePanel = document.getElementById('performance-monitor');
   const renderGapCount = document.getElementById('render-gap-count');
   const renderGapPeak = document.getElementById('render-gap-peak');
@@ -1093,7 +1061,6 @@ function stopSignalsmith(stretch, time) {
   const morphPairs = [[0, 1], [1, 2], [2, 0]];
   const roomImpulses = new Map();
   let context;
-  let nativeContext;
   const players = [1, 2, 3].map(createPlayer);
   let output;
   let mediaRoute;
@@ -1116,23 +1083,6 @@ function stopSignalsmith(stretch, time) {
     updateOutputUnderruns();
     applyAudioOutput();
     updateOutputUnderruns();
-  });
-  playbackTest.addEventListener('change', () => {
-    players.filter(isActive).forEach(stop);
-    stopPath();
-    const native = playbackTest.value === 'native';
-    outputMode.disabled = native;
-    if (native) {
-      outputMode.value = 'direct';
-      outputError.textContent = '';
-      useDirectOutput();
-      if (context && context.state !== 'suspended') context.suspend().catch(() => {});
-    } else if (nativeContext) {
-      nativeContext.close().catch(() => {});
-      nativeContext = null;
-    }
-    mixerError.textContent = '';
-    renderPlayback();
   });
   performancePanel.addEventListener('toggle', syncPerformanceMonitor);
   document.getElementById('performance-reset').addEventListener('click', () => {
@@ -1177,11 +1127,7 @@ function stopSignalsmith(stretch, time) {
       if (isSamples) return context ? number * 1000 / context.sampleRate : NaN;
       return !unit || unit === 'ms' ? number : NaN;
     }
-    if (slider.matches('.feedback-time')) {
-      if (unit === 's') return number * 1000;
-      return !unit || unit === 'ms' ? number : NaN;
-    }
-    if (slider.matches('.lowpass-min, .lowpass-max, .feedback-cutoff')) {
+    if (slider.matches('.lowpass-min, .lowpass-max')) {
       if (unit === 'khz') return number * 1000;
       return !unit || unit === 'hz' ? number : NaN;
     }
@@ -1352,10 +1298,7 @@ function stopSignalsmith(stretch, time) {
       updateRate();
       if (!player.tapeSpeedEnabled.checked) sendSettings(player);
     });
-    player.loop.addEventListener('change', () => {
-      if (player.nativeRun) player.nativeRun.source.loop = player.loop.checked;
-      sendSettings(player);
-    });
+    player.loop.addEventListener('change', () => sendSettings(player));
     player.pitch.addEventListener('change', () => {
       player.error.textContent = '';
       if (player.pitch.value === 'signalsmith' && !context) {
@@ -1380,7 +1323,6 @@ function stopSignalsmith(stretch, time) {
       player.node?.port.close();
       player.node = null;
       releaseStretch(player);
-      releaseFeedbackDelay(player);
       releaseReverb(player);
       releaseLowpass(player);
       releaseDoppler(player);
@@ -1426,7 +1368,6 @@ function stopSignalsmith(stretch, time) {
           player.node = null;
           player.active = false;
           releaseStretch(player);
-          releaseFeedbackDelay(player);
           releaseReverb(player);
           releaseLowpass(player);
           releaseDoppler(player);
@@ -1444,7 +1385,6 @@ function stopSignalsmith(stretch, time) {
         const delayed = connectDoppler(player, weight);
         const filtered = connectLowpass(player, delayed, weight);
         const mixSource = connectReverb(player, filtered, weight);
-        prepareFeedbackDelay(player, filtered);
         mixSource.connect(player.gain);
         morphPairs.forEach(([first, second], index) => {
           if (number - 1 === first) mixSource.connect(morphNodes[index], 0, 0);
@@ -1475,7 +1415,6 @@ function stopSignalsmith(stretch, time) {
     controls.querySelector('.doppler').setAttribute('aria-label', 'Doppler delay ' + player.name);
     bindReverbControls(player, controls, index);
     bindLowpassControls(player, controls, index);
-    bindFeedbackDelayControls(player, controls, index);
     const enabled = controls.querySelector('.doppler-enabled');
     const settingsButton = controls.querySelector('.doppler-settings-toggle');
     const preset = controls.querySelector('.doppler-preset');
@@ -1705,7 +1644,19 @@ function stopSignalsmith(stretch, time) {
     const slope = settings.enabled ? settings.slope : null;
     if (slope === effect.activeSlope) return;
     if (slope !== null && !effect.paths.has(slope)) makeLowpassPath(effect, slope);
-    const switchAt = scheduleQuietSwitch(effect, effect.mix.gain, time);
+    if (time >= effect.switchAt) {
+      // Switch at zero level so the dry and phase-shifted signals never overlap.
+      const fade = 0.004;
+      const level = Math.min(1, (time - effect.switchAt) / fade);
+      const gate = effect.mix.gain;
+      gate.cancelScheduledValues(time);
+      gate.setValueAtTime(level, time);
+      effect.switchAt = time + fade;
+      gate.linearRampToValueAtTime(0, effect.switchAt);
+      gate.linearRampToValueAtTime(1, effect.switchAt + fade);
+    }
+    // A second selection during the fade-out replaces the pending route.
+    const switchAt = effect.switchAt;
     effect.dry.gain.cancelScheduledValues(switchAt);
     effect.dry.gain.setValueAtTime(Number(slope === null), switchAt);
     for (const [pathSlope, path] of effect.paths) {
@@ -1716,191 +1667,6 @@ function stopSignalsmith(stretch, time) {
         : setTimeout(() => disconnectLowpassPath(effect, pathSlope, path), 100);
     }
     effect.activeSlope = slope;
-  }
-
-  function scheduleQuietSwitch(timing, gain, time) {
-    // A change during fade-out can use the same zero-gain switch point.
-    if (time < timing.switchAt) return timing.switchAt;
-    const fade = 0.004;
-    const level = Math.min(1, (time - timing.switchAt) / fade);
-    gain.cancelScheduledValues(time);
-    gain.setValueAtTime(level, time);
-    timing.switchAt = time + fade;
-    gain.linearRampToValueAtTime(0, timing.switchAt);
-    gain.linearRampToValueAtTime(1, timing.switchAt + fade);
-    return timing.switchAt;
-  }
-
-  function bindFeedbackDelayControls(player, controls, index) {
-    const group = controls.querySelector('.feedback-delay');
-    const enabled = group.querySelector('.feedback-delay-enabled');
-    const button = group.querySelector('.feedback-delay-toggle');
-    const panel = group.querySelector('.feedback-delay-controls');
-    const delay = group.querySelector('.feedback-time');
-    const feedback = group.querySelector('.feedback-amount');
-    const cutoff = group.querySelector('.feedback-cutoff');
-    const wet = group.querySelector('.feedback-wet');
-    const pingPong = group.querySelector('.feedback-pingpong');
-    const ranges = [[delay, 'Feedback delay time', ' ms'], [feedback, 'Feedback amount', '%'],
-      [cutoff, 'Feedback lowpass cutoff', ' Hz'], [wet, 'Feedback delay wet mix', '%']];
-    panel.id = 'feedback-delay-controls-' + (index + 1);
-    group.setAttribute('aria-label', 'Feedback delay ' + player.name);
-    enabled.setAttribute('aria-label', 'Enable Feedback delay ' + player.name);
-    button.setAttribute('aria-label', 'Feedback delay settings ' + player.name);
-    button.setAttribute('aria-controls', panel.id);
-    pingPong.setAttribute('aria-label', 'Feedback delay Ping-pong ' + player.name);
-    button.addEventListener('click', () => {
-      panel.hidden = !panel.hidden;
-      button.setAttribute('aria-expanded', String(!panel.hidden));
-    });
-
-    function updateControls(event) {
-      for (const [control, , unit] of ranges) {
-        const display = control.value + unit;
-        setSliderReadout(control.parentElement.querySelector('.slider-value'), display);
-        control.setAttribute('aria-valuetext', display);
-      }
-      if (event?.target === delay && event.type === 'input') return;
-      player.feedbackSettings = {
-        enabled: enabled.checked, seconds: Number(delay.value) / 1000, amount: Number(feedback.value) / 100,
-        cutoff: Number(cutoff.value), wet: Number(wet.value) / 100, pingPong: pingPong.checked
-      };
-      if (player.feedbackDelay) updateFeedbackDelay(player);
-    }
-
-    for (const [control, label] of ranges) {
-      control.setAttribute('aria-label', label + ' ' + player.name);
-      control.addEventListener('input', updateControls);
-    }
-    for (const control of [enabled, delay, pingPong]) control.addEventListener('change', updateControls);
-    updateControls();
-  }
-
-  function prepareFeedbackDelay(player, input) {
-    const { dry, preDelay } = player.reverb;
-    player.feedbackDelay = { input, destinations: [dry, preDelay], path: null };
-    if (player.feedbackSettings.enabled) updateFeedbackDelay(player);
-  }
-
-  function makeFeedbackPath(effect, seconds) {
-    const dry = context.createGain();
-    const mix = context.createGain();
-    const stereoIn = context.createGain();
-    stereoIn.channelCount = 2;
-    stereoIn.channelCountMode = 'explicit';
-    stereoIn.gain.value = 0;
-    const pingIn = context.createGain();
-    pingIn.channelCount = 1;
-    pingIn.channelCountMode = 'explicit';
-    pingIn.gain.value = 0;
-    const leftRight = context.createChannelSplitter(2);
-    const merge = context.createChannelMerger(2);
-    const gate = context.createGain();
-    const repeats = context.createChannelSplitter(2);
-    const wet = context.createGain();
-    wet.gain.value = 0;
-    effect.input.connect(dry).connect(mix);
-    effect.input.connect(stereoIn).connect(leftRight);
-    effect.input.connect(pingIn);
-    merge.connect(gate).connect(wet).connect(mix);
-    gate.connect(repeats);
-    const channels = [0, 1].map(index => {
-      const delay = context.createDelay(2);
-      delay.delayTime.value = seconds;
-      const filter = context.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.Q.value = -3;
-      const same = context.createGain();
-      const other = context.createGain();
-      same.gain.value = 0;
-      other.gain.value = 0;
-      leftRight.connect(delay, index);
-      delay.connect(merge, 0, index);
-      repeats.connect(filter, index);
-      filter.connect(same).connect(delay);
-      filter.connect(other);
-      return { delay, filter, same, other };
-    });
-    // Feed the first ping to the left, then let the feedback cross to the other side.
-    pingIn.connect(channels[0].delay);
-    channels.forEach(({ other }, index) => other.connect(channels[1 - index].delay));
-    for (const destination of effect.destinations) {
-      effect.input.disconnect(destination);
-      mix.connect(destination);
-    }
-    return { dry, stereoIn, pingIn, channels, wet, gate, seconds, switchAt: -Infinity, timer: null,
-      nodes: [dry, mix, stereoIn, pingIn, leftRight, merge, gate, repeats, wet,
-        ...channels.flatMap(({ delay, filter, same, other }) => [delay, filter, same, other])] };
-  }
-
-  function disconnectFeedbackPath(effect, restoreBypass = false) {
-    const path = effect.path;
-    if (!path) return;
-    clearTimeout(path.timer);
-    effect.input.disconnect(path.dry);
-    effect.input.disconnect(path.stereoIn);
-    effect.input.disconnect(path.pingIn);
-    for (const node of path.nodes) node.disconnect();
-    effect.path = null;
-    if (restoreBypass) {
-      for (const destination of effect.destinations) effect.input.connect(destination);
-    }
-  }
-
-  function releaseFeedbackDelay(player) {
-    const effect = player.feedbackDelay;
-    if (!effect) return;
-    disconnectFeedbackPath(effect);
-    player.feedbackDelay = null;
-  }
-
-  function updateFeedbackDelay(player) {
-    const effect = player.feedbackDelay;
-    const settings = player.feedbackSettings;
-    const time = context.currentTime;
-    if (!settings.enabled) {
-      const path = effect.path;
-      if (path && path.timer === null) {
-        path.dry.gain.setTargetAtTime(1, time, 0.015);
-        path.wet.gain.setTargetAtTime(0, time, 0.015);
-        path.timer = setTimeout(() => disconnectFeedbackPath(effect, true), 100);
-      }
-      return;
-    }
-
-    const fresh = !effect.path;
-    const path = effect.path ??= makeFeedbackPath(effect, settings.seconds);
-    clearTimeout(path.timer);
-    path.timer = null;
-    path.dry.gain.setTargetAtTime(1 - settings.wet, time, 0.015);
-    if (path.seconds !== settings.seconds) {
-      const switchAt = scheduleQuietSwitch(path, path.gate.gain, time);
-      for (const { delay } of path.channels) {
-        delay.delayTime.cancelScheduledValues(switchAt);
-        delay.delayTime.setValueAtTime(settings.seconds, switchAt);
-      }
-      path.seconds = settings.seconds;
-    }
-    const set = (parameter, value) => {
-      if (fresh) parameter.value = value;
-      else parameter.setTargetAtTime(value, time, 0.015);
-    };
-    const cutoff = Math.min(settings.cutoff, context.sampleRate / 2);
-    set(path.stereoIn.gain, Number(!settings.pingPong));
-    set(path.pingIn.gain, Number(settings.pingPong));
-    for (const { filter, same, other } of path.channels) {
-      set(filter.frequency, cutoff);
-      set(same.gain, settings.pingPong ? 0 : settings.amount);
-      set(other.gain, settings.pingPong ? settings.amount : 0);
-    }
-    path.wet.gain.setTargetAtTime(settings.wet, time, 0.015);
-  }
-
-  function feedbackTail(player) {
-    const { enabled, seconds, wet, amount } = player.feedbackSettings;
-    if (!player.feedbackDelay?.path || !enabled || !wet) return 0;
-    const repeats = amount ? Math.ceil(Math.log(0.001) / Math.log(amount)) : 0;
-    return seconds * (1 + repeats);
   }
 
   function makeRoomImpulse(duration) {
@@ -2238,14 +2004,14 @@ function stopSignalsmith(stretch, time) {
 
   function renderPlayback() {
     const active = players.some(isActive);
-    const native = playbackTest.value === 'native';
-    const available = players.filter(player => native ? player.buffer : player.node).length;
-    const ready = available >= (!native && morphMode ? 2 : 1);
+    const ready = morphMode
+      ? players.filter(player => player.node).length >= 2
+      : players.some(player => player.node);
     mixButton.disabled = !ready && !active;
     mixButton.textContent = active ? 'Stop mix' : 'Start mix';
     for (const player of players) {
       const playing = isActive(player);
-      player.play.disabled = !(native ? player.buffer : player.node);
+      player.play.disabled = !player.node;
       player.play.setAttribute('aria-pressed', String(playing));
       player.play.setAttribute('aria-label', (playing ? 'Stop ' : 'Play ') + player.name);
       player.play.querySelector('path').setAttribute('d', playing ? 'M5 5h14v14H5z' : 'M6 3l15 9-15 9z');
@@ -2309,7 +2075,7 @@ function stopSignalsmith(stretch, time) {
   }
 
   function syncStretch(player) {
-    if (!player.active || player.nativeRun || player.pitch.value !== 'signalsmith') {
+    if (!player.active || player.pitch.value !== 'signalsmith') {
       if (player.usingStretch) {
         routeStretch(player, false);
         stopSignalsmith(player.stretch, context.currentTime + 0.06);
@@ -2466,7 +2232,7 @@ function stopSignalsmith(stretch, time) {
   }
 
   function updateOutputUnderruns() {
-    const current = mediaRoute || playbackTest.value === 'native' ? undefined : context?.playbackStats?.underrunEvents;
+    const current = mediaRoute ? undefined : context?.playbackStats?.underrunEvents;
     if (Number.isFinite(current) && previousUnderruns !== undefined) {
       underrunCount += Math.max(0, current - previousUnderruns);
     }
@@ -2478,8 +2244,7 @@ function stopSignalsmith(stretch, time) {
   }
 
   function syncPerformanceMonitor() {
-    const native = playbackTest.value === 'native';
-    const shouldMeasure = !native && performancePanel.open && context?.state === 'running' && players.some(isActive);
+    const shouldMeasure = performancePanel.open && context?.state === 'running' && players.some(isActive);
     if (shouldMeasure && workletsReady && !renderMonitor && !renderMonitorFailed) {
       try {
         // A sink with no output observes the mix without inserting a node in the playback path.
@@ -2513,8 +2278,7 @@ function stopSignalsmith(stretch, time) {
       renderMonitor?.port.postMessage({ active, revision: monitorRevision });
     }
     if (performancePanel.open) {
-      performanceStatus.textContent = native ? 'The monitor measures Normal playback only.'
-        : renderMonitorFailed ? 'Render timing unavailable.'
+      performanceStatus.textContent = renderMonitorFailed ? 'Render timing unavailable.'
         : measuring ? 'Measuring during playback.' : 'Start playback to measure.';
     }
     updateOutputUnderruns();
@@ -2543,84 +2307,15 @@ function stopSignalsmith(stretch, time) {
       const roomTail = reverb?.currentRoom && player.reverbSettings.enabled
         ? reverb.preDelaySeconds + Math.max(...Array.from(reverb.rooms, room => room.duration))
         : 0;
-      return delay + feedbackTail(player) + roomTail;
+      return delay + roomTail;
     }));
     mediaPauseTimer = setTimeout(() => {
       if (mediaRoute === route && !players.some(isActive)) route.element.pause();
     }, 60 + tailSeconds * 1000);
   }
 
-  function startNative(selected) {
-    const AudioContext = window.AudioContext || window.webkitAudioContext;
-    try {
-      nativeContext ??= new AudioContext({ sampleRate: context.sampleRate });
-    } catch {
-      mixerError.textContent = 'Native playback could not start.';
-      return;
-    }
-    const audio = nativeContext;
-    const suspend = context.suspend();
-    // Resume in the Play handler to retain Safari's user gesture.
-    const resume = audio.resume();
-    const requested = [];
-    for (const player of selected) {
-      if (!player.buffer || player.active) continue;
-      const source = audio.createBufferSource();
-      const gain = audio.createGain();
-      source.buffer = player.buffer;
-      source.loop = player.loop.checked;
-      source.connect(gain).connect(audio.destination);
-      gain.gain.value = 0;
-      const run = { source, gain, started: false };
-      player.nativeRun = run;
-      player.active = true;
-      player.error.textContent = '';
-      requested.push([player, run]);
-      source.onended = () => {
-        if (player.nativeRun !== run) return;
-        run.started = false;
-        releaseNativeRun(player);
-        renderPlayback();
-      };
-    }
-    function reportNativeFailure() {
-      const current = requested.filter(([player, run]) => player.nativeRun === run);
-      if (!current.length) return;
-      current.forEach(([player]) => stop(player));
-      mixerError.textContent = 'Native playback could not start. Press Play again to retry.';
-    }
-    const timer = setTimeout(reportNativeFailure, 1800);
-    Promise.all([suspend, resume]).then(() => {
-      const time = audio.currentTime + 0.01;
-      for (const [player, run] of requested) {
-        if (player.nativeRun !== run) continue;
-        // Match the Gain Mixing level without running the usual mixer graph.
-        const level = gainFromDecibels(Number(player.trim.value)) * gains[players.indexOf(player)];
-        run.gain.gain.setValueAtTime(0, time);
-        run.gain.gain.linearRampToValueAtTime(level, time + 0.004);
-        run.source.start(time);
-        run.started = true;
-      }
-    }).catch(reportNativeFailure).finally(() => clearTimeout(timer));
-    renderPlayback();
-  }
-
-  function releaseNativeRun(player) {
-    const { source, gain, started } = player.nativeRun;
-    player.nativeRun = null;
-    player.active = false;
-    source.onended = null;
-    if (started) source.stop();
-    source.disconnect();
-    gain.disconnect();
-  }
-
   function start(selected) {
     mixerError.textContent = '';
-    if (playbackTest.value === 'native') {
-      startNative(selected);
-      return;
-    }
     // Request both from the click handler so Safari sees the user gesture.
     const resume = context.resume();
     clearTimeout(mediaPauseTimer);
@@ -2657,11 +2352,6 @@ function stopSignalsmith(stretch, time) {
   }
 
   function stop(player) {
-    if (player.nativeRun) {
-      releaseNativeRun(player);
-      renderPlayback();
-      return;
-    }
     ++player.run;
     player.active = false;
     player.node?.port.postMessage({ type: 'stop' });
